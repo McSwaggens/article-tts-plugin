@@ -28,7 +28,9 @@ uv --directory server run tts-server
 
 `uv` fetches Python 3.12 and all dependencies on first run. Model weights
 download from Hugging Face to `~/.cache/huggingface` on first use
-(Qwen3 ≈ 4 GB, Kokoro ≈ 0.3 GB); after that everything works offline.
+(Qwen3 ≈ 4 GB, Kokoro ≈ 0.3 GB); after that everything works offline. The
+popup shows download progress. Complete downloads are used as they are and are
+never updated automatically.
 
 ### Auto-start at login (optional)
 
@@ -68,17 +70,30 @@ Open an article, click the toolbar speaker icon, press ▶.
   playback-rate adjustment (slight pitch shift at high speeds).
 - A sentence that fails to synthesize is retried once, then skipped — one bad
   sentence won't kill a long article.
-- First Qwen3 sentence takes a few seconds while the model loads; after that
-  generation stays ahead of playback.
+- Loading Qwen3 takes a few seconds; after that generation stays ahead of
+  playback. Opening the popup starts loading the selected model so it is ready
+  sooner. This uses memory even if you never press ▶; untick **Load voice model
+  when this popup opens** to turn it off. It never starts a first-use download.
 
 ## Server API
 
 | Endpoint | Description |
 |---|---|
-| `GET /health` | `{status, loaded, loading}` |
+| `GET /health` | `{status, loaded, loading, cached, downloads, errors}`, see below |
 | `GET /voices` | models + voices + defaults |
 | `POST /warmup {"model"}` | load a model in the background |
-| `POST /speak {"text","model","voice","speed"}` | returns `audio/wav`; headers `X-Applied-Speed`, `X-Sample-Rate` |
+| `POST /speak {"text","model","voice","speed"}` | returns `audio/wav`; headers `X-Applied-Speed`, `X-Sample-Rate`. `503` if the model can't be downloaded or loaded, with `detail: {code, stage, message}` |
+
+`GET /health` fields, all keyed by or listing model ids:
+
+- `loaded`: in memory.
+- `loading`: being prepared, which covers downloading, waiting and loading.
+- `cached`: can be loaded without downloading weights.
+- `downloads`: the models in `loading` that are still downloading, as
+  `{"qwen3": {"downloaded_bytes", "total_bytes"}}`. `total_bytes` is `null`
+  when the size is unknown.
+- `errors`: the last failed attempt, as `{"qwen3": {"stage", "message"}}` with
+  stage `download` or `load`. Cleared when the model is requested again.
 
 Smoke test:
 

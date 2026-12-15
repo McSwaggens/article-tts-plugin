@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 
 [[package]]
@@ -1555,6 +1555,8 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpx" },
+    { name = "huggingface-hub" },
     { name = "misaki", extra = ["en"] },
     { name = "mlx-audio" },
     { name = "numpy" },
@@ -1564,6 +1566,8 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi" },
+    { name = "httpx" },
+    { name = "huggingface-hub", specifier = ">=1.27" },
     { name = "misaki", extras = ["en"], specifier = ">=0.9.4" },
     { name = "mlx-audio" },
     { name = "numpy" },

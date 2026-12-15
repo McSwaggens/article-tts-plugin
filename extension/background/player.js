@@ -180,6 +180,13 @@ const Player = (() => {
         setStatus("error", { code: "SERVER_LOST", message: "TTS server stopped responding." });
         return;
       }
+      if (e.code === "MODEL_UNAVAILABLE") {
+        // Every other sentence would fail too: keep the position for a retry.
+        stopCurrent();
+        stalled = true;
+        setStatus("error", { code: e.code, message: e.message });
+        return;
+      }
       // Persistent synthesis failure: skip this sentence, keep reading.
       if (pos + 1 < mySession.chunks.length) return playChunk(pos + 1, prevEnd);
       return stopSession();
@@ -346,7 +353,7 @@ const Player = (() => {
       hooks.onState(); // takes effect from the next fetched sentence
     },
 
-    /* The server answers again after a SERVER_LOST: wait, paused, at the saved
+    /* The server answers (again) after an error: wait, paused, at the saved
        sentence. Audio only restarts when the user asks for it. */
     serverBack() {
       if (!session || status !== "error") return;

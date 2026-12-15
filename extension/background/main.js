@@ -12,6 +12,76 @@ let healthLoaded = []; // model ids currently resident on the server
 let pollTimer = null; // pending reconnect check; only while a popup is open
 
 const RECONNECT_POLL_MS = 2000;
+let lastHealth = null; // last GET /health result
+let preloadEnabled = true; // setting: load the selected model when the popup opens
+let preloadPending = false; // a popup opened and its preload hasn't been decided yet
+let modelPollTimer = null;
+
+const MODEL_POLL_MS = 1000;
+
+/* What the server says about the selected model: { phase, download, error }.
+   phase: loaded|downloading|loading|failed|cached|missing, or unknown when the
+   server is down or too old to report it. */
+function modelStatus() {
+  const id = Player.getSettings().model;
+  const h = lastHealth;
+  const status = { phase: "unknown", download: null, error: null };
+  if (!h) return status;
+  if (h.loaded.includes(id)) status.phase = "loaded";
+  else if (h.downloads && h.downloads[id]) {
+    status.phase = "downloading";
+    status.download = h.downloads[id];
+  } else if (h.loading.includes(id)) status.phase = "loading";
+  else if (h.errors && h.errors[id]) {
+    status.phase = "failed";
+    status.error = h.errors[id];
+  } else if (h.cached) status.phase = h.cached.includes(id) ? "cached" : "missing";
+  return status;
+}
+
+function setHealth(health) {
+  lastHealth = health;
+  serverOk = !!health;
+  healthLoaded = health ? health.loaded : [];
+}
+
+/* Follow the selected model while a popup is open and it isn't loaded yet. */
+function scheduleModelPoll() {
+  if (modelPollTimer || !serverOk || !popupPorts.size) return;
+  if (modelStatus().phase === "loaded") return;
+  modelPollTimer = setTimeout(async () => {
+    // Importing the model code can briefly stall the server, so wait longer
+    // than usual before calling it down.
+    const health = await ServerClient.health(5000);
+    modelPollTimer = null;
+    if (!health) {
+      refreshServerInfo();
+      return;
+    }
+    setHealth(health);
+    // Not a full STATE: that would clear a one-off error the popup is showing.
+    for (const port of popupPorts) {
+      try {
+        port.postMessage({ type: "MODEL_STATUS", modelStatus: modelStatus() });
+      } catch {}
+    }
+    scheduleModelPoll();
+  }, MODEL_POLL_MS);
+}
+
+/* Once per popup opening: load the selected model ahead of the first play, but
+   never start a download that the user didn't ask for. */
+async function maybePreload() {
+  if (!preloadPending || !serverOk) return;
+  preloadPending = false;
+  if (!preloadEnabled) return;
+  const { model } = Player.getSettings();
+  const { loaded, loading, cached } = lastHealth;
+  if (!cached || !cached.includes(model)) return;
+  if (loaded.includes(model) || loading.includes(model)) return;
+  await ServerClient.warmup(model);
+  refreshServerInfo();
+}
 
 function pushState() {
   const msg = {
@@ -19,6 +89,8 @@ function pushState() {
     ...Player.snapshot(),
     serverOk,
     voices: voicesPayload,
+    modelStatus: modelStatus(),
+    preloadEnabled,
   };
   for (const port of popupPorts) {
     try {
@@ -30,8 +102,7 @@ function pushState() {
 async function refreshServerInfo() {
   const health = await ServerClient.health();
   const reconnected = !!health && !serverOk;
-  serverOk = !!health;
-  healthLoaded = health ? health.loaded : [];
+  setHealth(health);
   if (reconnected || (serverOk && !voicesPayload)) {
     const voices = await ServerClient.voices();
     if (voices) {
@@ -42,6 +113,8 @@ async function refreshServerInfo() {
   if (serverOk) Player.serverBack();
   pushState();
   scheduleReconnectPoll();
+  scheduleModelPoll();
+  maybePreload();
   return serverOk;
 }
 
@@ -67,8 +140,7 @@ async function resumeReading() {
 Player.setHooks({
   onState: pushState,
   onServerLost() {
-    serverOk = false;
-    healthLoaded = [];
+    setHealth(null);
     scheduleReconnectPoll();
   },
   sendToContent(msg) {
@@ -199,7 +271,7 @@ async function startReadingInner(tabId) {
 let transientError = null;
 function pushError(code, message) {
   transientError = { code, message };
-  const msg = { type: "STATE", ...Player.snapshot(), serverOk, voices: voicesPayload, error: transientError };
+  const msg = { type: "STATE", ...Player.snapshot(), serverOk, voices: voicesPayload, modelStatus: modelStatus(), preloadEnabled, error: transientError };
   for (const port of popupPorts) {
     try {
       port.postMessage(msg);
@@ -240,7 +312,14 @@ browser.runtime.onConnect.addListener(port => {
           Player.setSpeed(msg.speed);
           break;
         case "CMD_SET_VOICE":
-          Player.setVoice(msg.model, msg.voice);
+          await Player.setVoice(msg.model, msg.voice);
+          refreshServerInfo();
+          break;
+        case "CMD_SET_PRELOAD":
+          preloadEnabled = msg.enabled;
+          await browser.storage.local.set({ preload: preloadEnabled });
+          preloadPending = preloadEnabled;
+          refreshServerInfo();
           break;
         case "CMD_RETRY":
           // Resumes in place after a SERVER_LOST; otherwise only reconnects.
@@ -254,7 +333,8 @@ browser.runtime.onConnect.addListener(port => {
     });
     // First STATE reaches the popup once the health check resolves (≤1.5 s);
     // the popup shows "Checking TTS server…" until then.
-    refreshServerInfo();
+    preloadPending = true;
+    settingsReady.then(refreshServerInfo);
   } else if (port.name === "tts-content") {
     const tabId = port.sender.tab ? port.sender.tab.id : null;
     if (tabId != null) contentPorts.set(tabId, port);
@@ -270,7 +350,9 @@ browser.runtime.onConnect.addListener(port => {
 
 browser.tabs.onRemoved.addListener(tabId => Player.tabClosed(tabId));
 
-(async () => {
+const settingsReady = (async () => {
   await Player.loadSettings();
-  await refreshServerInfo();
+  const { preload } = await browser.storage.local.get("preload");
+  if (preload !== undefined) preloadEnabled = preload;
 })();
+settingsReady.then(refreshServerInfo);

@@ -44,7 +44,8 @@ const ServerClient = {
   },
 
   /* Resolves to { arrayBuffer, appliedSpeed }. Throws Error with .code:
-     "SERVER_LOST" (network) or "SYNTH_FAILED" (HTTP error). */
+     "SERVER_LOST" (network), "MODEL_UNAVAILABLE" (weights couldn't be downloaded
+     or loaded; .message says why) or "SYNTH_FAILED" (other HTTP error). */
   async speak({ text, model, voice, speed }) {
     let res;
     try {
@@ -56,6 +57,12 @@ const ServerClient = {
     } catch (e) {
       const err = new Error("TTS server unreachable");
       err.code = "SERVER_LOST";
+      throw err;
+    }
+    if (res.status === 503) {
+      const { detail } = await res.json().catch(() => ({}));
+      const err = new Error((detail && detail.message) || "The voice model is unavailable.");
+      err.code = "MODEL_UNAVAILABLE";
       throw err;
     }
     if (!res.ok) {
