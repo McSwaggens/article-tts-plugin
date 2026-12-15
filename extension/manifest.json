@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Local Reader TTS",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read articles aloud with a high-quality local neural TTS server (mlx-audio on Apple Silicon).",
   "permissions": [
     "activeTab",

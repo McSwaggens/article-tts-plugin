@@ -20,6 +20,7 @@
   // an enclosing block. The classes cover WordPress captions without <figcaption>.
   const SKIP = "figcaption,.wp-caption-text,.wp-element-caption";
   const MAX_CHUNK = 350; // chars per TTS request; long sentences are sub-chunked
+  const BR = "\u2029"; // stands for a <br> in collected text; counts as whitespace
   const norm = s => s.replace(/\s+/g, " ").trim();
 
   let sentenceRanges = []; // sentence index -> live Range
@@ -169,8 +170,12 @@
 
   function sentencesForBlock(el, kind, seg) {
     const parts = [];
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
       acceptNode: n => {
+        if (n.nodeType === Node.ELEMENT_NODE)
+          return n.tagName === "BR" && n.closest(BLOCKS) === el
+            ? NodeFilter.FILTER_ACCEPT
+            : NodeFilter.FILTER_SKIP;
         if (!n.data || n.parentElement.closest("script,style,noscript"))
           return NodeFilter.FILTER_REJECT;
         // Only DIRECT text: text whose nearest block ancestor is el itself.
@@ -182,7 +187,10 @@
         return NodeFilter.FILTER_ACCEPT;
       },
     });
-    for (let n; (n = walker.nextNode()); ) parts.push({ node: n, start: 0, text: n.data });
+    for (let n; (n = walker.nextNode()); ) {
+      if (n.nodeType === Node.TEXT_NODE) parts.push({ node: n, start: 0, text: n.data });
+      else if (parts.length) parts[parts.length - 1].text += BR;
+    }
     return sentencesForParts(parts, kind, seg);
   }
 
@@ -202,11 +210,12 @@
     if (!norm(text)) return [];
 
     // Intl.Segmenter ends a sentence at every line break, but in HTML a line
-    // break is just a space. Swap one-for-one so offsets still match the DOM.
+    // break is just a space, unlike a <br>. Swap one-for-one so offsets still
+    // match the DOM.
     // Text without a parent came from a form field or frame: keep its lines.
     const parent = parts[0].node.parentElement;
     const keepLines = !parent || parent.closest("pre");
-    const flat = keepLines ? text : text.replace(/\s/g, " ");
+    const flat = keepLines ? text : text.replace(/[^\S\u2029]/g, " ");
     const pieces = kind === "heading" ? [{ index: 0, segment: flat }] : [...seg.segment(flat)];
 
     const spans = [];
@@ -240,6 +249,10 @@
   // Abbreviations and initials that can also end a sentence ("U.S.", "Inc.", "J.").
   const MAYBE_JOIN =
     /(?:^|[^\p{L}\p{N}])(?:(?:\p{L}\.)+|(?:Inc|Corp|Co|Ltd|Jr|Sr|Bros|Dept|Calif|Ariz|Nev|Fla|Va|Md|Tex|Wash|Colo|Conn|Mass)\.)$/u;
+  // "6 p.m." ends a sentence unless a day, month or time zone follows.
+  const CLOCK = /(?:^|[^\p{L}\p{N}])[ap]\.m\.$/iu;
+  const AFTER_CLOCK =
+    /^\(?(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)(?:[a-z]*|\.)|[ECMP][SD]?T|GMT|UTC|BST|CES?T|Eastern|Central|Mountain|Pacific|Zulu|Local)(?![\p{L}\p{N}])/u;
   // Words that normally start a new sentence, so a MAYBE_JOIN break is real.
   const STARTER =
     /^[^\p{L}\p{N}]*(?:The|An?|It|Its|It['’]s|He|She|They|We|I|I['’]m|You|This|That|These|Those|There|Here|In|On|At|As|By|For|From|With|After|Before|During|Since|While|When|Where|Why|What|Who|How|If|Although|Though|But|And|Or|So|Yet|However|Meanwhile|Moreover|Still|Now|Then|Not|No|Yes|Our|My|His|Her|Their|Your|Some|Many|Most|Both|All|Each|Also|Once|Until|To|Of|Is|Are|Was|Were|Do|Does|Did|Can|Could|Would|Should|According)(?![\p{L}\p{N}])/u;
@@ -250,6 +263,7 @@
     if (prev.length < 4) return true; // tiny fragment, e.g. "1."
     if (ALWAYS_JOIN.test(prev)) return true;
     if (JOIN_NUMBER.test(prev)) return /^\d/.test(next);
+    if (CLOCK.test(prev)) return AFTER_CLOCK.test(next);
     return MAYBE_JOIN.test(prev) && !STARTER.test(next);
   }
 
@@ -414,7 +428,7 @@
       if (n.nodeType === Node.ELEMENT_NODE) {
         // Keep the words on either side of a line break apart.
         const current = paragraphs[paragraphs.length - 1];
-        if (n.tagName === "BR" && current) current.parts[current.parts.length - 1].text += "\n";
+        if (n.tagName === "BR" && current) current.parts[current.parts.length - 1].text += BR;
         continue;
       }
       const start = n === range.startContainer ? range.startOffset : 0;

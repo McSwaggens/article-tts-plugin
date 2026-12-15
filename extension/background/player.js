@@ -212,9 +212,19 @@ const Player = (() => {
     const startAt = prevEnd
       ? prevEnd.time + pauseBetween(prevEnd.chunk, c) / settings.speed
       : 0;
+    const highlight = () => hooks.sendToContent({ type: "HIGHLIGHT", i: c.i });
+    if (startAt > ctx.currentTime) {
+      // A silent cue on the audio clock, so pausing holds the highlight too.
+      const cue = new ConstantSourceNode(ctx, { offset: 0 });
+      cue.connect(ctx.destination);
+      cue.onended = () => {
+        if (src === currentSource) highlight(); // not skipped or stopped meanwhile
+      };
+      cue.start();
+      cue.stop(startAt);
+    } else highlight();
     src.start(Math.max(ctx.currentTime, startAt), entry.speech.offset, entry.speech.duration);
     setStatus(userPaused ? "paused" : "playing");
-    hooks.sendToContent({ type: "HIGHLIGHT", i: c.i });
     prefetch(pos + 1);
   }
 
@@ -290,6 +300,9 @@ const Player = (() => {
     },
 
     cancelExtracting() {
+      ++playSeq;
+      stopCurrent();
+      stalled = !!session;
       if (session) userPaused = true;
       setStatus(session ? "paused" : "idle");
     },
@@ -342,7 +355,7 @@ const Player = (() => {
     async setSpeed(speed) {
       settings.speed = Math.min(3, Math.max(0.5, speed));
       await browser.storage.local.set({ speed: settings.speed });
-      if (session) {
+      if (session && status !== "extracting") {
         // Restart the current sentence so the new speed applies immediately
         // (usually a cache hit, since speed isn't part of the cache key).
         const target = firstChunkOf(session.chunks[session.pos].i);
