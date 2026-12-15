@@ -1,6 +1,7 @@
 "use strict";
 
-/* Message router: popup port, content port, on-demand injection, tab lifecycle. */
+/* Message router: popup port, content port, context menu, keyboard commands,
+   on-demand injection, tab lifecycle. */
 
 const popupPorts = new Set();
 const contentPorts = new Map(); // tabId -> live "tts-content" port (all injected tabs)
@@ -83,7 +84,16 @@ async function maybePreload() {
   refreshServerInfo();
 }
 
+let reportedError = null; // last playback error shown by notify()
+
 function pushState() {
+  const { status, error } = Player.snapshot();
+  if (status !== "error") {
+    reportedError = null;
+  } else if (!popupPorts.size && reportedError !== error) {
+    reportedError = error;
+    notify(Player.snapshot().tabId, error.message);
+  }
   const msg = {
     type: "STATE",
     ...Player.snapshot(),
@@ -186,7 +196,7 @@ function waitForContentPort(tabId, timeoutMs = 4000) {
   });
 }
 
-function requestExtraction(port, timeoutMs = 10000) {
+function requestExtraction(port, request, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       cleanup();
@@ -209,16 +219,21 @@ function requestExtraction(port, timeoutMs = 10000) {
     }
     port.onMessage.addListener(onMsg);
     port.onDisconnect.addListener(onDisc);
-    const { readCode, readTables } = Player.getSettings();
-    port.postMessage({ type: "EXTRACT_ARTICLE", readCode, readTables });
+    if (request.type === "EXTRACT_ARTICLE") {
+      const { readCode, readTables } = Player.getSettings();
+      request = { ...request, readCode, readTables };
+    }
+    port.postMessage(request);
   });
 }
 
-async function startReading(tabId) {
+/* `request` is the extraction message for the content script: the article from
+   the top by default, see the context menu handler for the other forms. */
+async function startReading(tabId, request = { type: "EXTRACT_ARTICLE" }) {
   if (starting) return;
   starting = true;
   try {
-    await startReadingInner(tabId);
+    await startReadingInner(tabId, request);
   } finally {
     starting = false;
   }
@@ -229,19 +244,32 @@ const EXTRACT_ERRORS = {
     "ALL_SKIPPED",
     "Only code blocks or tables were found here, and they are being skipped. Tick them under “Also read”, then press play.",
   ],
+  "outside-article": ["OUTSIDE_ARTICLE", "That spot isn't part of the article. Right-click a sentence in the article text."],
+  "no-selection": ["NO_SELECTION", "There is no readable text in the selection."],
 };
 
-async function startReadingInner(tabId) {
-  // An existing session (another tab) is only replaced once the new page has
-  // been extracted; every failure before that keeps the user's place.
+async function startReadingInner(tabId, request) {
+  // An existing session is only replaced once the new page has been extracted;
+  // every failure before that keeps the user's place.
+  clearNotice();
   await refreshServerInfo();
-  if (!serverOk) return; // popup renders the server-down panel from STATE
+  if (!serverOk) {
+    // An open popup renders the server-down panel from STATE.
+    if (!popupPorts.size) notify(tabId, "The TTS server is not running.");
+    return;
+  }
   const tab = await browser.tabs.get(tabId).catch(() => null);
   if (tab && tab.url && tab.url.startsWith("about:reader")) {
     pushError(
       "READER_VIEW",
-      "Firefox blocks extensions in Reader View. Exit Reader View (the X in the page's left toolbar), then press play — this extension does its own article extraction."
+      "Firefox blocks extensions in Reader View. Exit Reader View (the X in the page's left toolbar), then press play — this extension does its own article extraction.",
+      tabId
     );
+    return;
+  }
+  if (tab && tab.url && tab.url.startsWith("about:")) {
+    // Injection into these never settles, so don't wait for it to time out.
+    pushError("INJECT_FAILED", "Firefox doesn't let extensions read this page.", tabId);
     return;
   }
   Player.markExtracting();
@@ -252,10 +280,10 @@ async function startReadingInner(tabId) {
     portPromise.catch(() => {}); // avoid unhandled rejection if injection throws first
     await ensureInjected(tabId);
     port = await portPromise;
-    result = await requestExtraction(port);
+    result = await requestExtraction(port, request);
   } catch (e) {
     Player.cancelExtracting();
-    pushError("INJECT_FAILED", "Can't read this page (extension pages and PDFs are not supported).");
+    pushError("INJECT_FAILED", "Can't read this page (extension pages and PDFs are not supported).", tabId);
     return;
   }
   if (!result.ok) {
@@ -264,7 +292,7 @@ async function startReadingInner(tabId) {
       "NOT_READERABLE",
       "Couldn't find an article on this page.",
     ];
-    pushError(code, message);
+    pushError(code, message, tabId);
     return;
   }
 
@@ -276,12 +304,17 @@ async function startReadingInner(tabId) {
     tabId,
     title: result.title,
     chunks: result.sentences,
+    startIndex: result.startIndex,
     modelLoaded: healthLoaded.includes(Player.getSettings().model),
+  }).catch(() => {
+    Player.stop();
+    pushError("PLAYBACK_FAILED", "Couldn't start playback.", tabId);
   });
 }
 
 let transientError = null;
-function pushError(code, message) {
+function pushError(code, message, tabId) {
+  if (!popupPorts.size) notify(tabId, message);
   transientError = { code, message };
   const msg = { type: "STATE", ...Player.snapshot(), serverOk, voices: voicesPayload, modelStatus: modelStatus(), preloadEnabled, error: transientError };
   for (const port of popupPorts) {
@@ -292,8 +325,78 @@ function pushError(code, message) {
   transientError = null;
 }
 
+/* Feedback for actions taken without the popup: a badge and tooltip on the
+   toolbar button, plus a toast in the page where Firefox lets us inject one. */
+async function notify(tabId, message) {
+  browser.browserAction.setBadgeBackgroundColor({ color: "#c0392b" });
+  browser.browserAction.setBadgeText({ text: "!" });
+  browser.browserAction.setTitle({ title: "Read aloud: " + message });
+  if (tabId == null) return;
+  try {
+    await browser.tabs.executeScript(tabId, { file: "/content/toast.js" });
+    await browser.tabs.executeScript(tabId, { code: `__ttsToast(${JSON.stringify(message)})` });
+  } catch {} // privileged page: the badge has to do
+}
+
+function clearNotice() {
+  browser.browserAction.setBadgeText({ text: null });
+  browser.browserAction.setTitle({ title: null });
+}
+
+browser.menus.create({
+  id: "read-from-here",
+  title: "Read from here",
+  contexts: ["page", "link", "image", "selection"],
+});
+browser.menus.create({
+  id: "read-selection",
+  title: "Read selection",
+  contexts: ["selection"],
+});
+
+browser.menus.onClicked.addListener((info, tab) => {
+  if (!tab) return;
+  // Extraction runs in the top document only. Frames can still have their
+  // selected text read (without highlighting).
+  const inFrame = !!info.frameId;
+  if (info.menuItemId === "read-selection") {
+    startReading(tab.id, {
+      type: "EXTRACT_SELECTION",
+      inFrame,
+      fallbackText: info.selectionText || "",
+    });
+    return;
+  }
+  startReading(tab.id, {
+    type: "EXTRACT_ARTICLE",
+    from: { inFrame, targetElementId: info.targetElementId },
+  });
+});
+
+browser.commands.onCommand.addListener(async command => {
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  const { status, total } = Player.snapshot();
+  if (starting || !tab) return;
+  if (command === "play-pause") {
+    if (status === "paused" || status === "error") {
+      await resumeReading();
+      if (popupPorts.size) return;
+      if (Player.snapshot().status === "error") notify(tab.id, "The TTS server is not running. Your place is saved.");
+      else clearNotice();
+    } else if (total) Player.pause();
+    else startReading(tab.id);
+    return;
+  }
+  if (!total) {
+    notify(tab.id, "Nothing is being read. Use the play shortcut to start.");
+    return;
+  }
+  Player.skip(command === "next-sentence" ? 1 : -1);
+});
+
 browser.runtime.onConnect.addListener(port => {
   if (port.name === "tts-popup") {
+    clearNotice();
     popupPorts.add(port);
     port.onDisconnect.addListener(() => {
       popupPorts.delete(port);

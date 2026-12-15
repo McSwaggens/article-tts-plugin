@@ -31,16 +31,35 @@
     window.__ttsInjected = false;
     clearHighlight();
   });
+  // The back/forward cache would keep this port open after the page is left, and
+  // the background page would go on talking to it instead of the new page.
+  addEventListener(
+    "pagehide",
+    () => {
+      window.__ttsInjected = false;
+      clearHighlight();
+      port.disconnect();
+    },
+    { once: true }
+  );
 
   port.onMessage.addListener(msg => {
     switch (msg.type) {
       case "EXTRACT_ARTICLE":
+      case "EXTRACT_SELECTION": {
+        const previousRanges = sentenceRanges;
         try {
-          port.postMessage({ type: "EXTRACT_RESULT", ...extract(msg) });
+          const result =
+            msg.type === "EXTRACT_SELECTION" ? extractSelection(msg) : extract(msg);
+          // The session being read keeps its place, so it needs its ranges back.
+          if (!result.ok) sentenceRanges = previousRanges;
+          port.postMessage({ type: "EXTRACT_RESULT", ...result });
         } catch (e) {
+          sentenceRanges = previousRanges;
           port.postMessage({ type: "EXTRACT_RESULT", ok: false, reason: "empty" });
         }
         break;
+      }
       case "HIGHLIGHT":
         highlight(msg.i);
         break;
@@ -136,7 +155,7 @@
       : { ok: false, reason: "mapping-failed" };
   }
 
-  function locate(nodes, starts, pos) {
+  function locate(nodes, starts, offsets, pos) {
     // greatest i with starts[i] <= pos
     let lo = 0,
       hi = nodes.length - 1;
@@ -145,13 +164,11 @@
       if (starts[m] <= pos) lo = m;
       else hi = m - 1;
     }
-    return [nodes[lo], Math.min(pos - starts[lo], nodes[lo].data.length)];
+    return [nodes[lo], Math.min(offsets[lo] + pos - starts[lo], nodes[lo].data.length)];
   }
 
   function sentencesForBlock(el, kind, seg) {
-    const nodes = [],
-      starts = [];
-    let text = "";
+    const parts = [];
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
       acceptNode: n => {
         if (!n.data || n.parentElement.closest("script,style,noscript"))
@@ -165,16 +182,31 @@
         return NodeFilter.FILTER_ACCEPT;
       },
     });
-    for (let n; (n = walker.nextNode()); ) {
+    for (let n; (n = walker.nextNode()); ) parts.push({ node: n, start: 0, text: n.data });
+    return sentencesForParts(parts, kind, seg);
+  }
+
+  /* parts: consecutive pieces of text nodes forming one paragraph, as
+     { node, start, text } where `start` is the offset of `text` in the node. */
+  function sentencesForParts(parts, kind, seg) {
+    const nodes = [],
+      starts = [],
+      offsets = [];
+    let text = "";
+    for (const p of parts) {
       starts.push(text.length);
-      nodes.push(n);
-      text += n.data;
+      nodes.push(p.node);
+      offsets.push(p.start);
+      text += p.text;
     }
     if (!norm(text)) return [];
 
     // Intl.Segmenter ends a sentence at every line break, but in HTML a line
     // break is just a space. Swap one-for-one so offsets still match the DOM.
-    const flat = el.tagName === "PRE" ? text : text.replace(/\s/g, " ");
+    // Text without a parent came from a form field or frame: keep its lines.
+    const parent = parts[0].node.parentElement;
+    const keepLines = !parent || parent.closest("pre");
+    const flat = keepLines ? text : text.replace(/\s/g, " ");
     const pieces = kind === "heading" ? [{ index: 0, segment: flat }] : [...seg.segment(flat)];
 
     const spans = [];
@@ -191,8 +223,8 @@
 
     return spans.map(({ s, e }) => {
       const range = new Range();
-      const [sn, so] = locate(nodes, starts, s);
-      const [en, eo] = locate(nodes, starts, e);
+      const [sn, so] = locate(nodes, starts, offsets, s);
+      const [en, eo] = locate(nodes, starts, offsets, e);
       range.setStart(sn, so);
       range.setEnd(en, eo);
       return { text: norm(text.slice(s, e)), range };
@@ -240,29 +272,24 @@
     return out;
   }
 
-  function extract(options) {
-    const found = findArticleBlocks();
-    if (!found.ok) return found;
-
-    isSkipped = makeSkipTest(options);
-    const blocks = found.blocks.filter(el => !isSkipped(el));
-
+  function makeSegmenter() {
     const lang = (document.documentElement.lang || "en").split("-")[0] || "en";
-    let seg;
     try {
-      seg = new Intl.Segmenter(lang, { granularity: "sentence" });
+      return new Intl.Segmenter(lang, { granularity: "sentence" });
     } catch {
-      seg = new Intl.Segmenter("en", { granularity: "sentence" });
+      return new Intl.Segmenter("en", { granularity: "sentence" });
     }
+  }
 
+  /* blocks: [{ kind, sentences: [{ text, range }] }]. Returns the speakable
+     chunks and points sentenceRanges at the matching live text. */
+  function buildChunks(blocks) {
     sentenceRanges = [];
     const chunks = [];
     let si = 0;
-    for (const el of blocks) {
-      const kind = /^H[1-6]$/.test(el.tagName) ? "heading" : "body";
-      const sents = sentencesForBlock(el, kind, seg);
+    for (const { kind, sentences } of blocks) {
       let firstInBlock = true;
-      for (const s of sents) {
+      for (const s of sentences) {
         sentenceRanges[si] = s.range;
         let speak = s.text;
         if (kind === "heading" && !/[.!?:]$/.test(speak)) speak += ".";
@@ -273,6 +300,24 @@
         firstInBlock = false;
       }
     }
+    return chunks;
+  }
+
+  function extract({ from, readCode, readTables }) {
+    if (from && from.inFrame) return { ok: false, reason: "outside-article" };
+    const found = findArticleBlocks();
+    if (!found.ok) return found;
+
+    isSkipped = makeSkipTest({ readCode, readTables });
+    const seg = makeSegmenter();
+    const chunks = buildChunks(
+      found.blocks
+        .filter(el => !isSkipped(el))
+        .map(el => {
+          const kind = /^H[1-6]$/.test(el.tagName) ? "heading" : "body";
+          return { kind, sentences: sentencesForBlock(el, kind, seg) };
+        })
+    );
     // Reading out just the headings of an all-code page would look like a bug.
     if (
       chunks.every(c => c.kind === "heading") &&
@@ -280,7 +325,116 @@
     )
       return { ok: false, reason: "all-skipped" };
     if (chunks.length === 0) return { ok: false, reason: "empty" };
-    return { ok: true, title: found.title, sentences: chunks };
+
+    const startIndex = from ? findStart(from.targetElementId) : 0;
+    if (startIndex < 0) return { ok: false, reason: "outside-article" };
+    return { ok: true, title: found.title, sentences: chunks, startIndex };
+  }
+
+  /* Index of the sentence under the right-click, or the next one when the
+     click hit something unread inside the article (image, ad, gap between
+     paragraphs). -1 when it was outside the article. */
+  function findStart(targetElementId) {
+    let target = browser.menus.getTargetElement(targetElementId);
+    while (target && target.getRootNode() instanceof ShadowRoot) target = target.getRootNode().host;
+    if (!target || !target.isConnected) return -1;
+
+    const whole = new Range();
+    whole.setStart(sentenceRanges[0].startContainer, sentenceRanges[0].startOffset);
+    const last = sentenceRanges[sentenceRanges.length - 1];
+    whole.setEnd(last.endContainer, last.endOffset);
+    const article = whole.commonAncestorContainer;
+    if (!article.contains(target) && !target.contains(article)) {
+      // Readability drops the headline, but it is an obvious place to start.
+      return target.closest("h1") ? 0 : -1;
+    }
+
+    // A right-click moves the caret to the clicked text, which is the only
+    // trace of the exact position: the menu reports just the element.
+    const sel = getSelection();
+    if (sel.rangeCount && target.contains(sel.getRangeAt(0).startContainer)) {
+      const { startContainer, startOffset } = sel.getRangeAt(0);
+      return sentenceAt(startContainer, startOffset);
+    }
+
+    const visible = sentenceRanges.findIndex(
+      r => r.intersectsNode(target) && r.getBoundingClientRect().bottom > 0
+    );
+    if (visible >= 0) return visible;
+    return sentenceAt(target, 0);
+  }
+
+  function sentenceAt(node, offset) {
+    // Last match: a list item's range can span the paragraphs nested in it.
+    const hit = sentenceRanges.findLastIndex(r => r.comparePoint(node, offset) === 0);
+    if (hit >= 0) return hit;
+    return sentenceRanges.findIndex(r => r.comparePoint(node, offset) < 0);
+  }
+
+  /* Works without Readability: reads whatever text the selection covers,
+     grouped into paragraphs by the nearest non-inline ancestor. */
+  function extractSelection({ inFrame, fallbackText }) {
+    const seg = makeSegmenter();
+    const sel = getSelection();
+    const field = document.activeElement;
+    const inField = !!field && /^(INPUT|TEXTAREA)$/.test(field.tagName);
+    const blocks = [];
+    if (!inFrame && !inField) {
+      for (let k = 0; k < sel.rangeCount; k++) {
+        for (const { kind, parts } of selectedParagraphs(sel.getRangeAt(k))) {
+          blocks.push({ kind, sentences: sentencesForParts(parts, kind, seg) });
+        }
+      }
+    }
+    let chunks = buildChunks(blocks);
+    if (chunks.length > 0) {
+      sel.collapseToStart(); // the selection colour would cover the highlight
+    } else {
+      // Form fields, frames and shadow trees: speak the text Firefox reported,
+      // with nothing to highlight.
+      const node = document.createTextNode(fallbackText);
+      const parts = [{ node, start: 0, text: fallbackText }];
+      chunks = buildChunks([{ kind: "body", sentences: sentencesForParts(parts, "body", seg) }]);
+      sentenceRanges = [];
+    }
+    if (chunks.length === 0) return { ok: false, reason: "no-selection" };
+    return { ok: true, title: document.title, sentences: chunks, startIndex: 0 };
+  }
+
+  function selectedParagraphs(range) {
+    const paragraphs = [];
+    let block = null;
+    const root = range.commonAncestorContainer;
+    const walker = document.createTreeWalker(
+      root.nodeType === Node.TEXT_NODE ? root.parentNode : root,
+      NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT
+    );
+    for (let n; (n = walker.nextNode()); ) {
+      if (!range.intersectsNode(n)) continue;
+      if (n.nodeType === Node.ELEMENT_NODE) {
+        // Keep the words on either side of a line break apart.
+        const current = paragraphs[paragraphs.length - 1];
+        if (n.tagName === "BR" && current) current.parts[current.parts.length - 1].text += "\n";
+        continue;
+      }
+      const start = n === range.startContainer ? range.startOffset : 0;
+      const end = n === range.endContainer ? range.endOffset : n.data.length;
+      const el = n.parentElement;
+      if (start >= end || !el || el.closest("script,style,noscript,textarea")) continue;
+      if (!el.checkVisibility({ visibilityProperty: true })) continue;
+      if (getComputedStyle(el).userSelect === "none") continue;
+
+      let owner = el;
+      while (owner.parentElement && /^(inline|contents|ruby)/.test(getComputedStyle(owner).display))
+        owner = owner.parentElement;
+      if (owner !== block || paragraphs.length === 0) {
+        block = owner;
+        const kind = owner.closest("h1,h2,h3,h4,h5,h6") ? "heading" : "body";
+        paragraphs.push({ kind, parts: [] });
+      }
+      paragraphs[paragraphs.length - 1].parts.push({ node: n, start, text: n.data.slice(start, end) });
+    }
+    return paragraphs;
   }
 
   function highlight(i) {

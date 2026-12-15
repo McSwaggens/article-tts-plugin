@@ -57,6 +57,31 @@ attached to this repo's Releases.
 
 Open an article, click the toolbar speaker icon, press ▶.
 
+Without opening the popup:
+
+- **Right-click → Read from here** starts the article at the sentence under the
+  pointer. On an image or gap inside the article it starts at the next
+  sentence; outside the article it tells you so and reads nothing.
+- **Right-click → Read selection** reads only the selected text, on any normal
+  page, article or not. Text selected in a form field or an embedded frame is
+  read without highlighting.
+- **Keyboard shortcuts** (on a Mac, Alt is ⌥ Option):
+
+  | Shortcut | Action |
+  |---|---|
+  | `Alt+Shift+P` | Play / pause; reads the current tab's article when idle |
+  | `Alt+Shift+.` | Next sentence |
+  | `Alt+Shift+,` | Previous sentence |
+
+  Change them in `about:addons` → gear menu → **Manage Extension Shortcuts**.
+
+If one of these fails, a message appears in the page and the toolbar icon shows
+a "!" badge with the reason in its tooltip. On pages Firefox protects (such as
+`about:` pages) only the badge is possible, so pin the icon to the toolbar to
+see it.
+
+More details:
+
 - **Switching articles**: open the popup on another page and press **Read this
   page**. ▶/⏸ keep controlling the article already being read, and **Go to that
   tab** takes you back to it.
@@ -68,6 +93,8 @@ Open an article, click the toolbar speaker icon, press ▶.
   are fully deterministic.
 - **Speed**: Kokoro renders speed natively (pitch preserved); Qwen3 uses
   playback-rate adjustment (slight pitch shift at high speeds).
+- **Image captions** are never read, unless you select one and use **Read
+  selection**.
 - **Code blocks and tables** are skipped unless you tick them under **Also
   read** in the popup. Each choice is remembered and applies the next time
   reading starts; to apply it to the current article, press ⏹ and then ▶.
