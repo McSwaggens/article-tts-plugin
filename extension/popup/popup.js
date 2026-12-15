@@ -122,9 +122,7 @@ function render() {
 }
 
 const MODEL_LABELS = {
-  qwen3: "Qwen3-TTS (best prosody)",
-  kokoro: "Kokoro (fastest)",
-  drama3: "Drama 3 (best with technical names)",
+  drama3: "Drama 3",
 };
 
 function renderVoices(s) {

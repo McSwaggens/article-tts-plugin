@@ -5,11 +5,8 @@ No cloud, no accounts, no robotic built-in browser voices — synthesis runs
 entirely on your own machine.
 
 - **`server/`** — a small FastAPI service on `127.0.0.1:8765` that runs
-  [Drama 3](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit) (the
-  default, best with technical names),
-  [Qwen3-TTS-1.7B](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice)
-  (best prosody) and [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)
-  (near-instant) on Apple Silicon via [mlx-audio](https://github.com/Blaizzy/mlx-audio).
+  [Drama 3](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit) on
+  Apple Silicon via [mlx-audio](https://github.com/Blaizzy/mlx-audio).
 - **`extension/`** — a Firefox extension that extracts the article with
   Mozilla's Readability.js (the same library Reader View uses), streams
   per-sentence audio from the server with prefetch, highlights the sentence
@@ -18,7 +15,8 @@ entirely on your own machine.
 
 ## Requirements
 
-- macOS on Apple Silicon (M-series)
+- macOS on Apple Silicon (M-series) with enough memory for the voice model,
+  which holds about 25 GB once loaded
 - [uv](https://docs.astral.sh/uv/) (`brew install uv`)
 - Firefox 140+
 
@@ -30,7 +28,7 @@ uv --directory server run tts-server
 
 `uv` fetches Python 3.12 and all dependencies on first run. Model weights
 download from Hugging Face to `~/.cache/huggingface` on first use
-(Qwen3 ≈ 4 GB, Kokoro ≈ 0.3 GB, Drama 3 ≈ 24 GB); after that everything works offline. The
+(Drama 3 ≈ 24 GB, word timing ≈ 1.6 GB); after that everything works offline. The
 popup shows download progress. Complete downloads are used as they are and are
 never updated automatically.
 
@@ -93,15 +91,11 @@ More details:
 - Use the extension on the **normal** page, not in Reader View — Firefox
   blocks all extensions inside `about:reader`, so this extension does its own
   reader-style extraction instead.
-- **Voices**: Drama 3 `narrator-8` is the default. On a Mac with little memory,
-  pick a Qwen3 or Kokoro voice before the first play to avoid its 24 GB
-  download. Several Qwen3 voices are accent-flavored. Kokoro voices synthesize ~40x real-time and
-  are fully deterministic. Drama 3 handles technical names best but holds about
-  25 GB of memory once loaded. Its narrators are synthetic reference clips in
-  `server/src/tts_server/voices/`, and it is covered by the
+- **Voices**: Drama 3 comes with two narrators, and `narrator-8` is the
+  default. They are synthetic reference clips in
+  `server/src/tts_server/voices/`. The model is covered by the
   [Fish Audio Community License](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit/blob/main/LICENSE).
-- **Speed**: Kokoro renders speed natively; for Qwen3 and Drama 3 the
-  extension stretches the audio. The pitch stays the same either way.
+- **Speed**: the extension stretches the audio, so the pitch stays the same.
 - **Word highlighting**: the word being spoken is marked within its sentence.
   The server times the words with Whisper, which adds about 0.2 s per sentence
   and downloads once (≈ 1.6 GB) in the background the first time you play
@@ -116,8 +110,8 @@ More details:
   layout, so they may still be read.
 - A sentence that fails to synthesize is retried once, then skipped — one bad
   sentence won't kill a long article.
-- Loading Drama 3 takes around ten seconds, Qwen3 a few; after that generation stays ahead of
-  playback. Opening the popup starts loading the selected model so it is ready
+- Loading Drama 3 takes around ten seconds; after that generation stays ahead
+  of playback. Opening the popup starts loading it so it is ready
   sooner. This uses memory even if you never press ▶; untick **Load voice model
   when this popup opens** to turn it off. It never starts a first-use download.
 
@@ -136,9 +130,9 @@ More details:
 - `loading`: being prepared, which covers downloading, waiting and loading.
 - `cached`: can be loaded without downloading weights.
 - `downloads`: the models in `loading` that are still downloading, as
-  `{"qwen3": {"downloaded_bytes", "total_bytes"}}`. `total_bytes` is `null`
+  `{"drama3": {"downloaded_bytes", "total_bytes"}}`. `total_bytes` is `null`
   when the size is unknown.
-- `errors`: the last failed attempt, as `{"qwen3": {"stage", "message"}}` with
+- `errors`: the last failed attempt, as `{"drama3": {"stage", "message"}}` with
   stage `download` or `load`. Cleared when the model is requested again.
 
 Smoke test:
@@ -146,7 +140,7 @@ Smoke test:
 ```sh
 curl -sf -X POST http://127.0.0.1:8765/speak \
   -H 'Content-Type: application/json' \
-  -d '{"text":"Hello from the local server.","model":"kokoro","voice":"af_heart"}' \
+  -d '{"text":"Hello from the local server.","model":"drama3","voice":"narrator-8"}' \
   -o /tmp/t.wav && afplay /tmp/t.wav
 ```
 

@@ -153,7 +153,7 @@ const Player = (() => {
     }
   }
 
-  // Models pad clips differently (Kokoro ~0.8 s in total, Qwen3 ~0.1 s), so find
+  // Clips come with varying silence around the speech, so find
   // where speech starts and ends and let pauseBetween alone decide the gaps.
   function findSpeech(buffer) {
     const data = buffer.getChannelData(0);

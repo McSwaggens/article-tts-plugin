@@ -360,9 +360,11 @@ browser.menus.onClicked.addListener((info, tab) => {
   // Extraction runs in the top document only. Frames can still have their
   // selected text read (without highlighting).
   const inFrame = !!info.frameId;
-  // One word is a starting point, not a passage: on a Mac the right-click itself
-  // selects the word under the pointer.
-  if (wordCount(info.selectionText || "") > 1) {
+  // One word or a whole link is a starting point, not a passage: on a Mac the
+  // right-click itself selects the word or link under the pointer.
+  const selected = (info.selectionText || "").replace(/\s+/g, " ").trim();
+  const linkText = (info.linkText || "").replace(/\s+/g, " ").trim();
+  if (wordCount(selected) > 1 && selected !== linkText) {
     startReading(tab.id, {
       type: "EXTRACT_SELECTION",
       inFrame,

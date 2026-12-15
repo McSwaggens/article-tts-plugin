@@ -91,12 +91,7 @@ def _load(model_id: str, path: Path):
     from mlx_audio.tts.utils import load_model  # slow import, keep off startup
 
     log.info("loading model %s…", model_id)
-    model = load_model(path)
-    if hasattr(model, "repo_id"):
-        # Kokoro looks up voice files by repo id and defaults to another repo;
-        # ours was downloaded with its voices, so they also work offline.
-        model.repo_id = MODELS[model_id].repo
-    return model
+    return load_model(path)
 
 
 async def _prepare(model_id: str):
