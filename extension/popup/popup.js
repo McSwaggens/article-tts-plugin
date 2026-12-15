@@ -119,6 +119,12 @@ function render() {
   $("read-tables").checked = s.settings.readTables;
 }
 
+const MODEL_LABELS = {
+  qwen3: "Qwen3-TTS (best prosody)",
+  kokoro: "Kokoro (fastest)",
+  drama3: "Drama 3 (best with technical names)",
+};
+
 function renderVoices(s) {
   const sel = $("voice");
   const want = s.settings.model + "|" + s.settings.voice;
@@ -127,7 +133,7 @@ function renderVoices(s) {
   if (!s.voices) return;
   for (const m of s.voices.models) {
     const group = document.createElement("optgroup");
-    group.label = m.id === "qwen3" ? "Qwen3-TTS (best quality)" : "Kokoro (fastest)";
+    group.label = MODEL_LABELS[m.id] || m.id;
     for (const v of m.voices) {
       const opt = document.createElement("option");
       opt.value = m.id + "|" + v.id;
