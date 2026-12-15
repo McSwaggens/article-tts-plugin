@@ -55,6 +55,9 @@ attached to this repo's Releases.
 
 Open an article, click the toolbar speaker icon, press ▶.
 
+- **Switching articles**: open the popup on another page and press **Read this
+  page**. ▶/⏸ keep controlling the article already being read, and **Go to that
+  tab** takes you back to it.
 - Use the extension on the **normal** page, not in Reader View — Firefox
   blocks all extensions inside `about:reader`, so this extension does its own
   reader-style extraction instead.
@@ -88,8 +91,14 @@ curl -sf -X POST http://127.0.0.1:8765/speak \
 
 ## Troubleshooting
 
-- **Popup says "TTS server is not running"** — start it with the command
-  above, then hit Retry.
+- **Popup says "TTS server is not running"** — from the folder you cloned this
+  project into, run `uv --directory server run tts-server` (the popup's
+  **Copy** button copies it). The popup reconnects by itself while it is open,
+  or hit **Retry** to check right away.
+- **The server stopped in the middle of an article** — your place is kept.
+  Start the server again and press ▶ (or **Retry**) to continue from the same
+  sentence. Reconnecting on its own never starts audio. Closing or navigating
+  the article's tab does lose the place.
 - **"Firefox blocks extensions in Reader View"** — exit Reader View (the X in
   the page's left toolbar) and press play on the normal page.
 - **"Couldn't find an article on this page"** — the page didn't pass
