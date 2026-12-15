@@ -64,7 +64,6 @@ const Player = (() => {
       title: session ? session.title : null,
       index: session ? session.chunks[session.pos].i + 1 : 0,
       total: session ? session.totalSentences : 0,
-      sentencePreview: session ? session.chunks[session.pos].text.slice(0, 140) : "",
     };
   }
 

@@ -100,8 +100,8 @@ More details:
   extension stretches the audio. The pitch stays the same either way.
 - **Image captions** are never read, unless you select one and use **Read
   selection**.
-- **Code blocks and tables** are skipped unless you tick them under **Also
-  read** in the popup. Each choice is remembered and applies the next time
+- **Code blocks and tables** are skipped unless you tick them under **More
+  options** in the popup. Each choice is remembered and applies the next time
   reading starts; to apply it to the current article, press ⏹ and then ▶.
   Inline code within a sentence is always read, and so are tables that only
   lay out the page. Small tables with no header row or caption can look like

@@ -21,7 +21,7 @@ port.onMessage.addListener(msg => {
     showRetryResult(msg.ok);
   } else if (msg.type === "MODEL_STATUS" && state) {
     state.modelStatus = msg.modelStatus;
-    if (state.serverOk) renderStatus(state); // leaves a slider being dragged alone
+    if (state.serverOk) renderStatus(state);
   }
 });
 
@@ -62,7 +62,7 @@ function renderStatus(s) {
     waiting && note
       ? note
       : (STATUS_TEXT[s.status] || s.status) +
-        (s.total && s.status !== "extracting" ? ` — sentence ${s.index} of ${s.total}` : "");
+        (s.total && s.status !== "extracting" ? ` · sentence ${s.index} of ${s.total}` : "");
   $("model-note").hidden = waiting || !note;
   $("model-note").textContent = note;
 
@@ -102,18 +102,20 @@ function render() {
   $("other-tab").hidden = !hasSession || activeTabId == null || s.tabId === activeTabId;
   $("read-here").disabled = extracting || !s.serverOk;
   $("playpause").disabled = extracting;
-  $("playpause").textContent = busy ? "⏸" : "▶";
+  $("playpause").classList.toggle("busy", busy);
+  $("playpause").title = busy ? "Pause" : "Play";
+  $("playpause").setAttribute("aria-label", $("playpause").title);
   $("title").textContent = s.title || "";
-  $("preview").textContent = s.sentencePreview || "";
+  $("title").title = s.title || ""; // the full text when it is cut off
+  $("position").hidden = !hasSession;
+  if (hasSession) $("position-fill").style.width = `${(100 * s.index) / s.total}%`;
   renderStatus(s);
   $("preload").checked = s.preloadEnabled;
 
   for (const id of ["back", "fwd", "stop"]) $(id).disabled = !hasSession || extracting;
 
-  if (document.activeElement !== $("speed")) $("speed").value = s.settings.speed;
-  $("speedval").textContent = Number(s.settings.speed).toFixed(2) + "x";
-
   renderVoices(s);
+  renderSpeed(s.settings.speed);
 
   $("read-code").checked = s.settings.readCode;
   $("read-tables").checked = s.settings.readTables;
@@ -146,6 +148,18 @@ function renderVoices(s) {
   sel.dataset.rendered = JSON.stringify(s.voices);
 }
 
+const SPEEDS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+function renderSpeed(speed) {
+  const sel = $("speed");
+  if (sel.value !== "" && Number(sel.value) === speed) return;
+  // Keep a speed saved by the old slider, e.g. 1.35, as an extra choice.
+  const speeds = SPEEDS.includes(speed) ? SPEEDS : [...SPEEDS, speed].sort((a, b) => a - b);
+  sel.replaceChildren(
+    ...speeds.map(v => new Option(v === 1 ? "1× (normal)" : `${v}×`, v, false, v === speed))
+  );
+}
+
 $("playpause").addEventListener("click", () => {
   if (!state) return;
   if (state.status === "playing" || state.status === "buffering" || state.status === "loading_model") {
@@ -161,9 +175,6 @@ $("stop").addEventListener("click", () => port.postMessage({ type: "CMD_STOP" })
 $("back").addEventListener("click", () => port.postMessage({ type: "CMD_SKIP", delta: -1 }));
 $("fwd").addEventListener("click", () => port.postMessage({ type: "CMD_SKIP", delta: 1 }));
 
-$("speed").addEventListener("input", () => {
-  $("speedval").textContent = Number($("speed").value).toFixed(2) + "x";
-});
 $("speed").addEventListener("change", () => {
   port.postMessage({ type: "CMD_SET_SPEED", speed: parseFloat($("speed").value) });
 });
