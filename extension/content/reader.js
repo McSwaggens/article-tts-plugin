@@ -16,6 +16,9 @@
   window.__ttsInjected = true;
 
   const BLOCKS = "p,h1,h2,h3,h4,h5,h6,li,blockquote,figcaption,dd,dt,td,pre";
+  // Never read aloud. Captions stay in BLOCKS so their text isn't attributed to
+  // an enclosing block. The classes cover WordPress captions without <figcaption>.
+  const SKIP = "figcaption,.wp-caption-text,.wp-element-caption";
   const MAX_CHUNK = 350; // chars per TTS request; long sentences are sub-chunked
   const norm = s => s.replace(/\s+/g, " ").trim();
 
@@ -90,6 +93,8 @@
       }
     }
 
+    blocks = blocks.filter(el => !el.closest(SKIP));
+
     liveBlocks.forEach(el => el.removeAttribute("data-tts-b"));
     return blocks.length
       ? { ok: true, title: article.title || document.title, blocks }
@@ -129,37 +134,53 @@
     }
     if (!norm(text)) return [];
 
-    const pieces = kind === "heading" ? [{ index: 0, segment: text }] : [...seg.segment(text)];
+    // Intl.Segmenter ends a sentence at every line break, but in HTML a line
+    // break is just a space. Swap one-for-one so offsets still match the DOM.
+    const flat = el.tagName === "PRE" ? text : text.replace(/\s/g, " ");
+    const pieces = kind === "heading" ? [{ index: 0, segment: flat }] : [...seg.segment(flat)];
 
-    const out = [];
+    const spans = [];
     for (const p of pieces) {
       let s = p.index,
         e = p.index + p.segment.length;
       while (s < e && /\s/.test(text[s])) s++;
       while (e > s && /\s/.test(text[e - 1])) e--;
       if (s === e) continue;
+      const prev = spans[spans.length - 1];
+      if (prev && isFalseBreak(flat.slice(prev.s, prev.e), flat.slice(s, e))) prev.e = e;
+      else spans.push({ s, e });
+    }
+
+    return spans.map(({ s, e }) => {
       const range = new Range();
       const [sn, so] = locate(nodes, starts, s);
       const [en, eo] = locate(nodes, starts, e);
       range.setStart(sn, so);
       range.setEnd(en, eo);
-      out.push({ text: norm(text.slice(s, e)), range });
-    }
+      return { text: norm(text.slice(s, e)), range };
+    });
+  }
 
-    // Merge Intl.Segmenter's false splits (abbreviations like "Dr." / "e.g."):
-    // a piece starting lowercase, or following a tiny fragment, joins its
-    // predecessor.
-    const merged = [];
-    for (const s of out) {
-      const prev = merged[merged.length - 1];
-      if (prev && (/^\p{Ll}/u.test(s.text) || prev.text.length < 4)) {
-        prev.text += " " + s.text;
-        prev.range.setEnd(s.range.endContainer, s.range.endOffset);
-      } else {
-        merged.push(s);
-      }
-    }
-    return merged;
+  // Abbreviations that are always followed by more of the same sentence.
+  const ALWAYS_JOIN =
+    /(?:^|[^\p{L}\p{N}])(?:Gen|Lt|Col|Maj|Capt|Cmdr|Cdr|Adm|Sgt|Cpl|Pvt|Brig|Sec|Sen|Rep|Gov|Pres|Hon|Rev|Dr|Mr|Mrs|Ms|Prof|St|Mt|vs|e\.g|i\.e|approx)\.$/u;
+  // Abbreviations that join only when a number follows ("No. 5", "Dec. 14").
+  const JOIN_NUMBER =
+    /(?:^|[^\p{L}\p{N}])(?:No|Nos|Fig|Figs|Vol|Ch|pp?|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.$/u;
+  // Abbreviations and initials that can also end a sentence ("U.S.", "Inc.", "J.").
+  const MAYBE_JOIN =
+    /(?:^|[^\p{L}\p{N}])(?:(?:\p{L}\.)+|(?:Inc|Corp|Co|Ltd|Jr|Sr|Bros|Dept|Calif|Ariz|Nev|Fla|Va|Md|Tex|Wash|Colo|Conn|Mass)\.)$/u;
+  // Words that normally start a new sentence, so a MAYBE_JOIN break is real.
+  const STARTER =
+    /^[^\p{L}\p{N}]*(?:The|An?|It|Its|It['’]s|He|She|They|We|I|I['’]m|You|This|That|These|Those|There|Here|In|On|At|As|By|For|From|With|After|Before|During|Since|While|When|Where|Why|What|Who|How|If|Although|Though|But|And|Or|So|Yet|However|Meanwhile|Moreover|Still|Now|Then|Not|No|Yes|Our|My|His|Her|Their|Your|Some|Many|Most|Both|All|Each|Also|Once|Until|To|Of|Is|Are|Was|Were|Do|Does|Did|Can|Could|Would|Should|According)(?![\p{L}\p{N}])/u;
+
+  function isFalseBreak(prev, next) {
+    if (!/[\p{L}\p{N}]/u.test(next)) return true; // stray closing quote or bracket
+    if (/^[^\p{L}\p{N}]*\p{Ll}/u.test(next)) return true; // starts lowercase
+    if (prev.length < 4) return true; // tiny fragment, e.g. "1."
+    if (ALWAYS_JOIN.test(prev)) return true;
+    if (JOIN_NUMBER.test(prev)) return /^\d/.test(next);
+    return MAYBE_JOIN.test(prev) && !STARTER.test(next);
   }
 
   function splitLong(text) {
