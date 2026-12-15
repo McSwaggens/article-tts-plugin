@@ -1,6 +1,5 @@
 """FastAPI app exposing the local TTS engine on 127.0.0.1:8765."""
 
-import asyncio
 import logging
 
 import uvicorn
@@ -42,7 +41,14 @@ class SpeakBody(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "loaded": engine.loaded_ids(), "loading": engine.loading_ids()}
+    return {
+        "status": "ok",
+        "loaded": engine.loaded_ids(),
+        "loading": engine.loading_ids(),
+        "cached": engine.cached_ids(),
+        "downloads": engine.downloads(),
+        "errors": engine.errors(),
+    }
 
 
 @app.get("/voices")
@@ -66,8 +72,7 @@ def voices():
 async def warmup(body: WarmupBody):
     if get_spec(body.model) is None:
         raise HTTPException(400, f"unknown model '{body.model}'")
-    asyncio.get_running_loop().create_task(engine.warm(body.model))
-    return {"loading": body.model not in engine.loaded_ids()}
+    return {"loading": engine.warm(body.model) is not None}
 
 
 @app.post("/speak")
@@ -86,6 +91,8 @@ async def speak(body: SpeakBody):
 
     try:
         wav, sample_rate, applied = await engine.synth(spec.id, text, voice, body.speed)
+    except engine.ModelUnavailable as e:
+        raise HTTPException(503, {"code": "MODEL_UNAVAILABLE", "stage": e.stage, "message": str(e)})
     except Exception:
         log.exception("synthesis failed (model=%s voice=%s len=%d)", spec.id, voice, len(text))
         raise HTTPException(500, "synthesis failed")

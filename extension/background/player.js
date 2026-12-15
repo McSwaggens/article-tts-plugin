@@ -148,6 +148,12 @@ const Player = (() => {
         setStatus("error", { code: "SERVER_LOST", message: "TTS server stopped responding." });
         return;
       }
+      if (e.code === "MODEL_UNAVAILABLE") {
+        // Every other sentence would fail too: keep the position for a retry.
+        stopCurrent();
+        setStatus("error", { code: e.code, message: e.message });
+        return;
+      }
       // Persistent synthesis failure: skip this sentence, keep reading.
       if (pos + 1 < mySession.chunks.length) return playChunk(pos + 1);
       return stopSession();
@@ -291,7 +297,8 @@ const Player = (() => {
     },
 
     retry() {
-      if (session && lastError && lastError.code === "SERVER_LOST") {
+      if (session && lastError && ["SERVER_LOST", "MODEL_UNAVAILABLE"].includes(lastError.code)) {
+        if (lastError.code === "MODEL_UNAVAILABLE") setStatus("loading_model");
         playChunk(session.pos);
         return true;
       }

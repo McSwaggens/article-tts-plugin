@@ -16,18 +16,69 @@ port.onMessage.addListener(msg => {
   if (msg.type === "STATE") {
     state = msg;
     render();
+  } else if (msg.type === "MODEL_STATUS" && state) {
+    state.modelStatus = msg.modelStatus;
+    if (state.serverOk) renderStatus(state); // leaves a slider being dragged alone
   }
 });
 
 const STATUS_TEXT = {
   idle: "Ready",
   extracting: "Finding article…",
-  loading_model: "Loading model (first use may download weights)…",
+  loading_model: "Loading voice model…",
   buffering: "Buffering…",
   playing: "Playing",
   paused: "Paused",
   error: "Error",
 };
+
+function formatBytes(n) {
+  return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
+}
+
+function modelNote({ phase, download }, status) {
+  if (phase === "loading") return "Loading voice model…";
+  if (phase === "missing" && status === "idle") return "The first play downloads this voice's model.";
+  if (phase !== "downloading") return "";
+  const done = download.downloaded_bytes;
+  const total = download.total_bytes;
+  if (total) {
+    const percent = Math.floor((100 * done) / total);
+    return `Downloading voice model: ${formatBytes(done)} of ${formatBytes(total)} (${percent}%)`;
+  }
+  return "Downloading voice model" + (done ? `: ${formatBytes(done)} so far` : "…");
+}
+
+/* Playback status, voice model progress and errors. */
+function renderStatus(s) {
+  const m = s.modelStatus;
+  const note = modelNote(m, s.status);
+  // While playback waits for the model, the note is the status.
+  const waiting = s.status === "loading_model";
+  $("status").textContent =
+    waiting && note
+      ? note
+      : (STATUS_TEXT[s.status] || s.status) + (s.total ? ` — sentence ${s.index} of ${s.total}` : "");
+  $("model-note").hidden = waiting || !note;
+  $("model-note").textContent = note;
+
+  const bar = $("model-progress");
+  bar.hidden = m.phase !== "downloading";
+  if (m.phase === "downloading" && m.download.total_bytes) {
+    bar.max = m.download.total_bytes;
+    bar.value = m.download.downloaded_bytes;
+  } else {
+    bar.removeAttribute("value"); // indeterminate
+  }
+
+  const modelError = waiting ? null : m.error; // a retry is already under way
+  const error = s.error || modelError;
+  $("error").hidden = !error;
+  if (error) {
+    const retryHint = modelError && error.message === modelError.message ? " Press ▶ to try again." : "";
+    $("error").textContent = (error.message || error.code) + retryHint;
+  }
+}
 
 function render() {
   const s = state;
@@ -40,8 +91,8 @@ function render() {
   $("playpause").textContent = busy ? "⏸" : "▶";
   $("title").textContent = s.title || "";
   $("preview").textContent = s.sentencePreview || "";
-  $("status").textContent =
-    (STATUS_TEXT[s.status] || s.status) + (s.total ? ` — sentence ${s.index} of ${s.total}` : "");
+  renderStatus(s);
+  $("preload").checked = s.preloadEnabled;
 
   for (const id of ["back", "fwd", "stop"]) $(id).disabled = !s.total;
 
@@ -49,9 +100,6 @@ function render() {
   $("speedval").textContent = Number(s.settings.speed).toFixed(2) + "x";
 
   renderVoices(s);
-
-  $("error").hidden = !s.error;
-  if (s.error) $("error").textContent = s.error.message || s.error.code;
 }
 
 function renderVoices(s) {
@@ -99,6 +147,10 @@ $("speed").addEventListener("change", () => {
 $("voice").addEventListener("change", () => {
   const [model, voice] = $("voice").value.split("|");
   port.postMessage({ type: "CMD_SET_VOICE", model, voice });
+});
+
+$("preload").addEventListener("change", () => {
+  port.postMessage({ type: "CMD_SET_PRELOAD", enabled: $("preload").checked });
 });
 
 $("retry").addEventListener("click", () => port.postMessage({ type: "CMD_REFRESH_VOICES" }));

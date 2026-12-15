@@ -6,6 +6,8 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "mlx-audio",
     "fastapi",
+    "httpx",
+    "huggingface-hub>=1.27",
     "uvicorn",
     "numpy",
     "misaki[en]>=0.9.4",

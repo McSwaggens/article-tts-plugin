@@ -24,6 +24,8 @@
         <button id="fwd" title="Next sentence">⏭</button>
       </div>
       <div id="status" class="muted"></div>
+      <div id="model-note" class="muted" hidden></div>
+      <progress id="model-progress" aria-label="Voice model download" hidden></progress>
       <label class="row">
         <span>Speed</span>
         <input type="range" id="speed" min="0.5" max="3" step="0.05">
@@ -32,6 +34,10 @@
       <label class="row">
         <span>Voice</span>
         <select id="voice"></select>
+      </label>
+      <label class="row" title="Makes the first sentence start sooner. Uses memory (several GB for Qwen3) even if you don't press play. Never starts a download.">
+        <input type="checkbox" id="preload">
+        <span>Load voice model when this popup opens</span>
       </label>
       <div id="error" hidden></div>
     </div>
