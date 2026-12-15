@@ -101,7 +101,7 @@ MODELS: dict[str, ModelSpec] = {
     ),
 }
 
-DEFAULT_MODEL = "qwen3"
+DEFAULT_MODEL = "drama3"
 
 
 def get_spec(model_id: str) -> ModelSpec | None:

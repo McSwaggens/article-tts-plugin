@@ -5,6 +5,8 @@ No cloud, no accounts, no robotic built-in browser voices — synthesis runs
 entirely on your own machine.
 
 - **`server/`** — a small FastAPI service on `127.0.0.1:8765` that runs
+  [Drama 3](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit) (the
+  default, best with technical names),
   [Qwen3-TTS-1.7B](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice)
   (best prosody) and [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)
   (near-instant) on Apple Silicon via [mlx-audio](https://github.com/Blaizzy/mlx-audio).
@@ -91,8 +93,9 @@ More details:
 - Use the extension on the **normal** page, not in Reader View — Firefox
   blocks all extensions inside `about:reader`, so this extension does its own
   reader-style extraction instead.
-- **Voices**: Qwen3 voices have the best prosody (`aiden` is the default;
-  several are accent-flavored). Kokoro voices synthesize ~40x real-time and
+- **Voices**: Drama 3 `narrator-8` is the default. On a Mac with little memory,
+  pick a Qwen3 or Kokoro voice before the first play to avoid its 24 GB
+  download. Several Qwen3 voices are accent-flavored. Kokoro voices synthesize ~40x real-time and
   are fully deterministic. Drama 3 handles technical names best but holds about
   25 GB of memory once loaded. Its narrators are synthetic reference clips in
   `server/src/tts_server/voices/`, and it is covered by the
@@ -113,7 +116,7 @@ More details:
   layout, so they may still be read.
 - A sentence that fails to synthesize is retried once, then skipped — one bad
   sentence won't kill a long article.
-- Loading Qwen3 takes a few seconds; after that generation stays ahead of
+- Loading Drama 3 takes around ten seconds, Qwen3 a few; after that generation stays ahead of
   playback. Opening the popup starts loading the selected model so it is ready
   sooner. This uses memory even if you never press ▶; untick **Load voice model
   when this popup opens** to turn it off. It never starts a first-use download.

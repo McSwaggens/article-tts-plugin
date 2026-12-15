@@ -26,7 +26,7 @@ const Player = (() => {
   let lastError = null; // { code, message } | null
   let userPaused = false;
   let stalled = false; // session has a position but no audio loaded or on its way
-  let settings = { model: "qwen3", voice: "", speed: 1.0, readCode: false, readTables: false };
+  let settings = { model: "drama3", voice: "", speed: 1.0, readCode: false, readTables: false };
 
   // Wired by main.js.
   let hooks = { onState: () => {}, onServerLost: () => {}, sendToContent: () => {} };
