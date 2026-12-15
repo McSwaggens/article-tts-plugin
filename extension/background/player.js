@@ -27,8 +27,8 @@ const Player = (() => {
   // Wired by main.js.
   let hooks = { onState: () => {}, sendToContent: () => {} };
 
-  const cache = new Map(); // key -> { buffer, appliedSpeed }, insertion order = LRU
-  const inflight = new Map(); // key -> Promise<{ buffer, appliedSpeed }>
+  const cache = new Map(); // key -> { buffer, appliedSpeed, speech }, insertion order = LRU
+  const inflight = new Map(); // key -> Promise of a cache entry
 
   function ensureCtx() {
     if (!ctx) ctx = new AudioContext();
@@ -84,7 +84,7 @@ const Player = (() => {
         speed: settings.speed,
       });
       const buffer = await ensureCtx().decodeAudioData(arrayBuffer);
-      const entry = { buffer, appliedSpeed };
+      const entry = { buffer, appliedSpeed, speech: findSpeech(buffer) };
       cache.set(key, entry);
       while (cache.size > LRU_MAX) cache.delete(cache.keys().next().value);
       return entry;
@@ -123,13 +123,41 @@ const Player = (() => {
     }
   }
 
-  function pauseBefore(c) {
-    if (c.kind === "heading") return 0.35;
-    if (c.newBlock) return 0.15;
-    return 0.03;
+  // Models pad clips differently (Kokoro ~0.8 s in total, Qwen3 ~0.1 s), so find
+  // where speech starts and ends and let pauseBetween alone decide the gaps.
+  function findSpeech(buffer) {
+    const data = buffer.getChannelData(0);
+    const win = Math.max(1, Math.round(buffer.sampleRate / 100)); // 10 ms
+    const energy = [];
+    let peak = 0;
+    for (let i = 0; i < data.length; i += win) {
+      const end = Math.min(i + win, data.length);
+      let sum = 0;
+      for (let j = i; j < end; j++) sum += data[j] * data[j];
+      energy.push(sum / (end - i));
+      peak = Math.max(peak, energy[energy.length - 1]);
+    }
+    if (!peak) return { offset: 0, duration: buffer.duration };
+    const floor = peak * 1e-5; // -50 dB: keeps soft sounds such as "f" and "h"
+    const first = energy.findIndex(e => e > floor);
+    const last = energy.findLastIndex(e => e > floor);
+    const pad = 0.02;
+    const offset = Math.max(0, (first * win) / buffer.sampleRate - pad);
+    const end = Math.min(buffer.duration, ((last + 1) * win) / buffer.sampleRate + pad);
+    return { offset, duration: end - offset };
   }
 
-  async function playChunk(pos) {
+  // Silence between two consecutive chunks, in seconds at 1x speed.
+  function pauseBetween(prev, next) {
+    if (next.i === prev.i) return 0.1; // one long sentence split into parts
+    if (next.kind === "heading") return 0.8;
+    if (next.newBlock) return 0.65;
+    return 0.35;
+  }
+
+  // prevEnd: { chunk, time } when continuing from the previous chunk; null when
+  // the user pressed play or skipped, which should respond at once.
+  async function playChunk(pos, prevEnd = null) {
     const mySession = session;
     const myPlay = ++playSeq;
     const isCurrent = () => session === mySession && playSeq === myPlay;
@@ -149,7 +177,7 @@ const Player = (() => {
         return;
       }
       // Persistent synthesis failure: skip this sentence, keep reading.
-      if (pos + 1 < mySession.chunks.length) return playChunk(pos + 1);
+      if (pos + 1 < mySession.chunks.length) return playChunk(pos + 1, prevEnd);
       return stopSession();
     }
     if (!isCurrent()) return;
@@ -161,14 +189,19 @@ const Player = (() => {
     src.onended = () => {
       if (src !== currentSource) return;
       currentSource = null;
-      if (session && session.pos + 1 < session.chunks.length) playChunk(session.pos + 1);
+      if (session && session.pos + 1 < session.chunks.length)
+        playChunk(session.pos + 1, { chunk: c, time: ctx.currentTime });
       else stopSession();
     };
     stopCurrent();
     currentSource = src;
     if (!userPaused && ctx.state === "suspended") ctx.resume();
     if (userPaused && ctx.state === "running") ctx.suspend(); // paused while buffering
-    src.start(ctx.currentTime + pauseBefore(c));
+    // Time already spent waiting for audio counts towards the pause.
+    const startAt = prevEnd
+      ? prevEnd.time + pauseBetween(prevEnd.chunk, c) / settings.speed
+      : 0;
+    src.start(Math.max(ctx.currentTime, startAt), entry.speech.offset, entry.speech.duration);
     setStatus(userPaused ? "paused" : "playing");
     hooks.sendToContent({ type: "HIGHLIGHT", i: c.i });
     prefetch(pos + 1);
