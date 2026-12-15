@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from . import weights
-from .registry import MODELS
+from .registry import MODELS, voice_kwargs
 from .wavio import wav_bytes
 
 log = logging.getLogger("tts-server")
@@ -145,7 +145,7 @@ async def synth(model_id: str, text: str, voice: str, speed: float) -> tuple[byt
     spec = MODELS[model_id]
     model = await _ensure_loaded(model_id)
     async with _gen_lock:
-        kwargs = dict(spec.generate_kwargs)
+        kwargs = {**spec.generate_kwargs, **voice_kwargs(spec, voice)}
         kwargs["text"] = text
         kwargs["voice"] = voice
         applied = 1.0

@@ -1,6 +1,7 @@
 """FastAPI app exposing the local TTS engine on 127.0.0.1:8765."""
 
 import logging
+import os
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -15,7 +16,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("tts-server")
 
 HOST = "127.0.0.1"
-PORT = 8765
+PORT = int(os.environ.get("TTS_PORT", "8765"))
 
 app = FastAPI(title="tts-server")
 # The server only binds loopback; permissive CORS just removes extension-origin friction.

@@ -28,9 +28,11 @@ uv --directory server run tts-server
 
 `uv` fetches Python 3.12 and all dependencies on first run. Model weights
 download from Hugging Face to `~/.cache/huggingface` on first use
-(Qwen3 ≈ 4 GB, Kokoro ≈ 0.3 GB); after that everything works offline. The
+(Qwen3 ≈ 4 GB, Kokoro ≈ 0.3 GB, Drama 3 ≈ 24 GB); after that everything works offline. The
 popup shows download progress. Complete downloads are used as they are and are
 never updated automatically.
+
+Set `TTS_PORT` to run on a port other than 8765.
 
 ### Auto-start at login (optional)
 
@@ -90,9 +92,12 @@ More details:
   reader-style extraction instead.
 - **Voices**: Qwen3 voices have the best prosody (`aiden` is the default;
   several are accent-flavored). Kokoro voices synthesize ~40x real-time and
-  are fully deterministic.
-- **Speed**: Kokoro renders speed natively (pitch preserved); Qwen3 uses
-  playback-rate adjustment (slight pitch shift at high speeds).
+  are fully deterministic. Drama 3 handles technical names best but holds about
+  25 GB of memory once loaded. Its narrators are synthetic reference clips in
+  `server/src/tts_server/voices/`, and it is covered by the
+  [Fish Audio Community License](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit/blob/main/LICENSE).
+- **Speed**: Kokoro renders speed natively (pitch preserved); Qwen3 and
+  Drama 3 use playback-rate adjustment (slight pitch shift at high speeds).
 - **Image captions** are never read, unless you select one and use **Read
   selection**.
 - **Code blocks and tables** are skipped unless you tick them under **Also

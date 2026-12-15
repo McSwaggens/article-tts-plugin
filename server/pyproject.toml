@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Local TTS server for the Firefox read-aloud extension (mlx-audio on Apple Silicon)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "mlx-audio",
+    "mlx-audio>=0.6.2",  # first release with working Drama 3 sampling
     "fastapi",
     "httpx",
     "huggingface-hub>=1.27",
