@@ -114,6 +114,9 @@ function render() {
   $("speedval").textContent = Number(s.settings.speed).toFixed(2) + "x";
 
   renderVoices(s);
+
+  $("read-code").checked = s.settings.readCode;
+  $("read-tables").checked = s.settings.readTables;
 }
 
 function renderVoices(s) {
@@ -215,3 +218,13 @@ function showRetryResult(ok) {
 $("preload").addEventListener("change", () => {
   port.postMessage({ type: "CMD_SET_PRELOAD", enabled: $("preload").checked });
 });
+
+for (const id of ["read-code", "read-tables"]) {
+  $(id).addEventListener("change", () => {
+    port.postMessage({
+      type: "CMD_SET_ALSO_READ",
+      readCode: $("read-code").checked,
+      readTables: $("read-tables").checked,
+    });
+  });
+}

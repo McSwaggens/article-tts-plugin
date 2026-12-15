@@ -23,6 +23,7 @@
   const norm = s => s.replace(/\s+/g, " ").trim();
 
   let sentenceRanges = []; // sentence index -> live Range
+  let isSkipped = () => false; // element -> inside content the user chose not to hear
 
   const port = browser.runtime.connect({ name: "tts-content" });
   port.onDisconnect.addListener(() => {
@@ -35,7 +36,7 @@
     switch (msg.type) {
       case "EXTRACT_ARTICLE":
         try {
-          port.postMessage({ type: "EXTRACT_RESULT", ...extract() });
+          port.postMessage({ type: "EXTRACT_RESULT", ...extract(msg) });
         } catch (e) {
           port.postMessage({ type: "EXTRACT_RESULT", ok: false, reason: "empty" });
         }
@@ -55,6 +56,40 @@
     // living inside a nested block), so nothing is read twice and a
     // <li>summary <p>details</p></li> loses neither part.
     return [...root.querySelectorAll(BLOCKS)];
+  }
+
+  function isDataTable(table) {
+    // Same idea as Readability's _markDataTables, but looks only at the table's
+    // own parts: a page-layout table must not count as data because a table
+    // nested in it has headers. When unsure, answer false so prose stays read.
+    const role = table.getAttribute("role");
+    if (role === "presentation" || role === "none") return false;
+    if (table.getAttribute("datatable") === "0") return false;
+
+    const rows = [...table.rows];
+    if (table.getAttribute("summary") || table.caption || table.tHead || table.tFoot) return true;
+    if (rows.some(row => [...row.cells].some(cell => cell.tagName === "TH"))) return true;
+
+    if (table.querySelector("table,h1,h2,h3,h4,h5,h6")) return false;
+    const columns = Math.max(
+      0,
+      ...rows.map(row => [...row.cells].reduce((sum, cell) => sum + cell.colSpan, 0))
+    );
+    if (rows.length <= 1 || columns <= 1) return false;
+    return rows.length >= 10 || columns > 4 || rows.length * columns > 10;
+  }
+
+  function makeSkipTest({ readCode, readTables }) {
+    const verdicts = new Map(); // table -> isDataTable(table)
+    return el => {
+      if (!readCode && el.closest("pre")) return true;
+      if (readTables) return false;
+      for (let t = el.closest("table"); t; t = t.parentElement.closest("table")) {
+        if (!verdicts.has(t)) verdicts.set(t, isDataTable(t));
+        if (verdicts.get(t)) return true;
+      }
+      return false;
+    };
   }
 
   function findArticleBlocks() {
@@ -124,6 +159,9 @@
         // Only DIRECT text: text whose nearest block ancestor is el itself.
         // Text inside a nested block is that block's own to read.
         if (n.parentElement.closest(BLOCKS) !== el) return NodeFilter.FILTER_REJECT;
+        // <th> and <caption> aren't BLOCKS, so in a table nested in e.g. an <li>
+        // their text would otherwise count as the <li>'s own.
+        if (isSkipped(n.parentElement)) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       },
     });
@@ -202,9 +240,12 @@
     return out;
   }
 
-  function extract() {
+  function extract(options) {
     const found = findArticleBlocks();
     if (!found.ok) return found;
+
+    isSkipped = makeSkipTest(options);
+    const blocks = found.blocks.filter(el => !isSkipped(el));
 
     const lang = (document.documentElement.lang || "en").split("-")[0] || "en";
     let seg;
@@ -217,7 +258,7 @@
     sentenceRanges = [];
     const chunks = [];
     let si = 0;
-    for (const el of found.blocks) {
+    for (const el of blocks) {
       const kind = /^H[1-6]$/.test(el.tagName) ? "heading" : "body";
       const sents = sentencesForBlock(el, kind, seg);
       let firstInBlock = true;
@@ -232,6 +273,12 @@
         firstInBlock = false;
       }
     }
+    // Reading out just the headings of an all-code page would look like a bug.
+    if (
+      chunks.every(c => c.kind === "heading") &&
+      found.blocks.some(el => isSkipped(el) && norm(el.textContent))
+    )
+      return { ok: false, reason: "all-skipped" };
     if (chunks.length === 0) return { ok: false, reason: "empty" };
     return { ok: true, title: found.title, sentences: chunks };
   }

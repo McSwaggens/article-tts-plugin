@@ -70,6 +70,14 @@ body {
 .row select {
   flex: 1;
 }
+#also-read label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#also-read input {
+  margin: 0;
+}
 #status {
   text-align: center;
   margin-bottom: 4px;
