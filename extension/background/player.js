@@ -3,9 +3,10 @@
 /* Playback engine. Lives in the MV2 persistent background page so audio keeps
    playing while the user browses other tabs.
 
-   Chunks arrive from the content script as { i, text, kind, newBlock }:
+   Chunks arrive from the content script as { i, at, text, kind, newBlock }:
    - i: sentence index (sub-chunks of an oversized sentence share one i, so
      highlighting and skipping operate on whole sentences)
+   - at: where the chunk's text starts within its sentence
    - kind: "heading" | "body" (drives inter-chunk pauses)
    - newBlock: true when the chunk starts a new block element (paragraph pause)
 */
@@ -16,19 +17,21 @@ const Player = (() => {
 
   let ctx = null;
   let currentSource = null;
-  let session = null; // { id, tabId, title, chunks, pos, totalSentences }
+  let session = null; // { id, tabId, title, chunks, pos, totalSentences, opening }
+  // opening: { pos, chunk } | null, a shortened chunk to play at `pos` because
+  // reading starts in the middle of it
   let sessionSeq = 0;
   let playSeq = 0; // bumped by every playChunk/stop; stale invocations bail out
   let status = "idle"; // idle|extracting|loading_model|buffering|playing|paused|error
   let lastError = null; // { code, message } | null
   let userPaused = false;
   let stalled = false; // session has a position but no audio loaded or on its way
-  let settings = { model: "qwen3", voice: "", speed: 1.0, readCode: false, readTables: false };
+  let settings = { model: "drama3", voice: "", speed: 1.0, readCode: false, readTables: false };
 
   // Wired by main.js.
   let hooks = { onState: () => {}, onServerLost: () => {}, sendToContent: () => {} };
 
-  const cache = new Map(); // key -> { buffer, appliedSpeed, speech }, insertion order = LRU
+  const cache = new Map(); // key -> { buffer, appliedSpeed, words, speech }, insertion order = LRU
   const inflight = new Map(); // key -> Promise of a cache entry
 
   function ensureCtx() {
@@ -43,9 +46,9 @@ const Player = (() => {
   }
 
   function chunkKey(c) {
-    // Speed is deliberately NOT part of the key: play time compensates via
-    // playbackRate = settings.speed / entry.appliedSpeed, so a buffer rendered
-    // at another speed stays usable and a speed nudge doesn't trash the cache.
+    // Speed is deliberately NOT part of the key: atSpeed() makes up the
+    // difference at play time, so a buffer rendered at another speed stays
+    // usable and a speed nudge doesn't trash the cache.
     return `${settings.model}|${settings.voice}|${hash(c.text)}`;
   }
 
@@ -64,7 +67,6 @@ const Player = (() => {
       title: session ? session.title : null,
       index: session ? session.chunks[session.pos].i + 1 : 0,
       total: session ? session.totalSentences : 0,
-      sentencePreview: session ? session.chunks[session.pos].text.slice(0, 140) : "",
     };
   }
 
@@ -78,14 +80,14 @@ const Player = (() => {
     }
     if (inflight.has(key)) return inflight.get(key);
     const p = (async () => {
-      const { arrayBuffer, appliedSpeed } = await ServerClient.speak({
+      const { arrayBuffer, appliedSpeed, words } = await ServerClient.speak({
         text: c.text,
         model: settings.model,
         voice: settings.voice,
         speed: settings.speed,
       });
       const buffer = await ensureCtx().decodeAudioData(arrayBuffer);
-      const entry = { buffer, appliedSpeed, speech: findSpeech(buffer) };
+      const entry = { buffer, appliedSpeed, words, speech: findSpeech(buffer) };
       cache.set(key, entry);
       while (cache.size > LRU_MAX) cache.delete(cache.keys().next().value);
       return entry;
@@ -114,7 +116,34 @@ const Player = (() => {
     }
   }
 
+  let wordTimer = null;
+
+  /* Highlight each word as it is heard. `startAt` is when the clip starts on
+     the audio clock, which stands still while paused, so just look again. */
+  function followWords(c, entry, startAt) {
+    clearTimeout(wordTimer);
+    const rate = settings.speed / entry.appliedSpeed;
+    const times = entry.words.map(w => startAt + (w[2] / 1000 - entry.speech.offset) / rate);
+    let shown = -1;
+    const tick = () => {
+      const heard = ctx.currentTime - (ctx.outputLatency || 0);
+      let k = shown;
+      while (k + 1 < times.length && times[k + 1] <= heard) k++;
+      if (k !== shown) {
+        shown = k;
+        const [start, end] = entry.words[k];
+        hooks.sendToContent({ type: "HIGHLIGHT_WORD", i: c.i, start: c.at + start, end: c.at + end });
+      }
+      if (k + 1 < times.length) {
+        const wait = 1000 * (times[k + 1] - heard);
+        wordTimer = setTimeout(tick, Math.min(100, Math.max(10, wait)));
+      }
+    };
+    tick();
+  }
+
   function stopCurrent() {
+    clearTimeout(wordTimer);
     if (currentSource) {
       currentSource.onended = null;
       try {
@@ -148,6 +177,23 @@ const Player = (() => {
     return { offset, duration: end - offset };
   }
 
+  // The clip's speech at the chosen speed and its original pitch.
+  function atSpeed(entry) {
+    const rate = settings.speed / entry.appliedSpeed;
+    if (Math.abs(rate - 1) < 0.01) return { buffer: entry.buffer, ...entry.speech };
+    if (!entry.stretched || entry.stretched.rate !== rate) {
+      const { sampleRate } = entry.buffer;
+      const start = Math.floor(entry.speech.offset * sampleRate);
+      const end = start + Math.ceil(entry.speech.duration * sampleRate);
+      const samples = timeStretch(entry.buffer.getChannelData(0).subarray(start, end), sampleRate, rate);
+      const buffer = ensureCtx().createBuffer(1, samples.length, sampleRate);
+      buffer.copyToChannel(samples, 0);
+      entry.stretched = { rate, buffer };
+    }
+    const { buffer } = entry.stretched;
+    return { buffer, offset: 0, duration: buffer.duration };
+  }
+
   // Silence between two consecutive chunks, in seconds at 1x speed.
   function pauseBetween(prev, next) {
     if (next.i === prev.i) return 0.1; // one long sentence split into parts
@@ -164,7 +210,8 @@ const Player = (() => {
     const isCurrent = () => session === mySession && playSeq === myPlay;
     mySession.pos = pos;
     stalled = false;
-    const c = mySession.chunks[pos];
+    if (mySession.opening && mySession.opening.pos !== pos) mySession.opening = null;
+    const c = mySession.opening ? mySession.opening.chunk : mySession.chunks[pos];
     if (status !== "loading_model") setStatus("buffering");
 
     let entry;
@@ -194,8 +241,8 @@ const Player = (() => {
     if (!isCurrent()) return;
 
     const src = ensureCtx().createBufferSource();
-    src.buffer = entry.buffer;
-    src.playbackRate.value = settings.speed / entry.appliedSpeed;
+    const clip = atSpeed(entry);
+    src.buffer = clip.buffer;
     src.connect(ctx.destination);
     src.onended = () => {
       if (src !== currentSource) return;
@@ -212,7 +259,11 @@ const Player = (() => {
     const startAt = prevEnd
       ? prevEnd.time + pauseBetween(prevEnd.chunk, c) / settings.speed
       : 0;
-    const highlight = () => hooks.sendToContent({ type: "HIGHLIGHT", i: c.i });
+    const startsAt = Math.max(ctx.currentTime, startAt);
+    const highlight = () => {
+      hooks.sendToContent({ type: "HIGHLIGHT", i: c.i });
+      followWords(c, entry, startsAt);
+    };
     if (startAt > ctx.currentTime) {
       // A silent cue on the audio clock, so pausing holds the highlight too.
       const cue = new ConstantSourceNode(ctx, { offset: 0 });
@@ -223,7 +274,7 @@ const Player = (() => {
       cue.start();
       cue.stop(startAt);
     } else highlight();
-    src.start(Math.max(ctx.currentTime, startAt), entry.speech.offset, entry.speech.duration);
+    src.start(startsAt, clip.offset, clip.duration);
     setStatus(userPaused ? "paused" : "playing");
     prefetch(pos + 1);
   }
@@ -278,16 +329,16 @@ const Player = (() => {
       }
     },
 
-    async start({ tabId, title, chunks, modelLoaded, startIndex = 0 }) {
+    async start({ tabId, title, chunks, modelLoaded, startIndex = 0, opening = null }) {
       stopSession();
       const totalSentences = chunks.length ? chunks[chunks.length - 1].i + 1 : 0;
-      session = { id: ++sessionSeq, tabId, title, chunks, pos: 0, totalSentences };
+      session = { id: ++sessionSeq, tabId, title, chunks, pos: 0, totalSentences, opening };
       userPaused = false;
       if (!modelLoaded) {
         setStatus("loading_model");
         ServerClient.warmup(settings.model);
       }
-      await playChunk(Math.max(0, firstChunkOf(startIndex)));
+      await playChunk(opening ? opening.pos : Math.max(0, firstChunkOf(startIndex)));
     },
 
     /* Silences the current session but keeps its position, so a page that
@@ -349,6 +400,7 @@ const Player = (() => {
         target = firstChunkOf(prevI < 0 ? curI : prevI);
       }
       stopCurrent();
+      session.opening = null;
       playChunk(target);
     },
 
@@ -358,7 +410,8 @@ const Player = (() => {
       if (session && status !== "extracting") {
         // Restart the current sentence so the new speed applies immediately
         // (usually a cache hit, since speed isn't part of the cache key).
-        const target = firstChunkOf(session.chunks[session.pos].i);
+        const { opening, chunks, pos } = session;
+        const target = opening ? opening.pos : firstChunkOf(chunks[pos].i);
         stopCurrent();
         playChunk(target);
       } else {

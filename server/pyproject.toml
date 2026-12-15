@@ -4,12 +4,13 @@ version = "0.1.0"
 description = "Local TTS server for the Firefox read-aloud extension (mlx-audio on Apple Silicon)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "mlx-audio",
+    "mlx-audio>=0.6.2",  # first release with working Drama 3 sampling
     "fastapi",
     "httpx",
     "huggingface-hub>=1.27",
     "uvicorn",
     "numpy",
+    "scipy",
     "misaki[en]>=0.9.4",
     # misaki needs this spaCy model for Kokoro and would otherwise install it at
     # runtime, which fails under launchd (no uv or pip on PATH).

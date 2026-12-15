@@ -1,6 +1,8 @@
 """FastAPI app exposing the local TTS engine on 127.0.0.1:8765."""
 
+import json
 import logging
+import os
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -15,7 +17,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("tts-server")
 
 HOST = "127.0.0.1"
-PORT = 8765
+PORT = int(os.environ.get("TTS_PORT", "8765"))
 
 app = FastAPI(title="tts-server")
 # The server only binds loopback; permissive CORS just removes extension-origin friction.
@@ -24,12 +26,13 @@ app.add_middleware(
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Applied-Speed", "X-Sample-Rate"],
+    expose_headers=["X-Applied-Speed", "X-Sample-Rate", "X-Words"],
 )
 
 
 class WarmupBody(BaseModel):
     model: str
+    words: bool = False  # also load the word-timing model, if it is downloaded
 
 
 class SpeakBody(BaseModel):
@@ -37,6 +40,7 @@ class SpeakBody(BaseModel):
     model: str = DEFAULT_MODEL
     voice: str = ""
     speed: float = Field(default=1.0, ge=0.5, le=3.0)
+    words: bool = False  # return word timings in X-Words when available
 
 
 @app.get("/health")
@@ -72,6 +76,8 @@ def voices():
 async def warmup(body: WarmupBody):
     if get_spec(body.model) is None:
         raise HTTPException(400, f"unknown model '{body.model}'")
+    if body.words:
+        engine.warm_aligner(may_download=False)
     return {"loading": engine.warm(body.model) is not None}
 
 
@@ -90,7 +96,9 @@ async def speak(body: SpeakBody):
         raise HTTPException(400, f"unknown voice '{voice}' for model '{spec.id}'")
 
     try:
-        wav, sample_rate, applied = await engine.synth(spec.id, text, voice, body.speed)
+        wav, sample_rate, applied, words = await engine.synth(
+            spec.id, text, voice, body.speed, body.words
+        )
     except engine.ModelUnavailable as e:
         raise HTTPException(503, {"code": "MODEL_UNAVAILABLE", "stage": e.stage, "message": str(e)})
     except Exception:
@@ -100,7 +108,12 @@ async def speak(body: SpeakBody):
     return Response(
         content=wav,
         media_type="audio/wav",
-        headers={"X-Applied-Speed": str(applied), "X-Sample-Rate": str(sample_rate)},
+        headers={
+            "X-Applied-Speed": str(applied),
+            "X-Sample-Rate": str(sample_rate),
+            # [start, end, ms] per word: offsets into the stripped text, and when it starts
+            "X-Words": json.dumps(words, separators=(",", ":")),
+        },
     )
 
 
