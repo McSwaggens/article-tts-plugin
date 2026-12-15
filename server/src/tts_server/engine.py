@@ -8,11 +8,12 @@ uses the network and disk, so it happens outside that lock.
 
 import asyncio
 import logging
+import time
 from pathlib import Path
 
 import numpy as np
 
-from . import weights
+from . import alignment, weights
 from .registry import MODELS, voice_kwargs
 from .wavio import wav_bytes
 
@@ -23,6 +24,9 @@ _preparing: dict[str, asyncio.Task] = {}  # model id -> its one download-and-loa
 _downloads: dict[str, weights.Progress] = {}
 _errors: dict[str, "ModelUnavailable"] = {}  # last failure, cleared by the next attempt
 _gen_lock = asyncio.Lock()
+_aligner = None  # the word-timing model, once loaded
+_aligner_task: asyncio.Task | None = None
+_aligner_retry_at = 0.0  # after a failure, leave it alone until then
 
 
 class ModelUnavailable(Exception):
@@ -139,11 +143,44 @@ async def _ensure_loaded(model_id: str):
     return await asyncio.shield(task)  # a cancelled request must not stop the others
 
 
-async def synth(model_id: str, text: str, voice: str, speed: float) -> tuple[bytes, int, float]:
-    """Synthesize one chunk. Returns (wav_bytes, sample_rate, applied_speed).
+async def _prepare_aligner() -> None:
+    global _aligner, _aligner_retry_at
+    try:
+        path = await asyncio.to_thread(weights.cached_path, alignment.REPO)
+        if path is None:
+            log.info("downloading the word-timing model (%s)…", alignment.REPO)
+            path = await asyncio.to_thread(weights.download, alignment.REPO, weights.Progress())
+        async with _gen_lock:
+            _aligner = await asyncio.to_thread(alignment.load, path)
+        log.info("word-timing model ready")
+    except Exception:
+        log.exception("word timings are unavailable for now")
+        _aligner_retry_at = time.monotonic() + 300
+
+
+def warm_aligner(may_download: bool) -> None:
+    """Start preparing the word-timing model unless it is ready or on its way.
+    Speech never waits for it. Must be called on the event loop."""
+    global _aligner_task
+    if _aligner is not None or (_aligner_task and not _aligner_task.done()):
+        return
+    if time.monotonic() < _aligner_retry_at:
+        return
+    if not may_download and weights.cached_path(alignment.REPO) is None:
+        return
+    _aligner_task = asyncio.get_running_loop().create_task(_prepare_aligner())
+
+
+async def synth(
+    model_id: str, text: str, voice: str, speed: float, want_words: bool = False
+) -> tuple[bytes, int, float, list[tuple[int, int, int]]]:
+    """Synthesize one chunk. Returns (wav_bytes, sample_rate, applied_speed,
+    words), where words is empty unless wanted and available; see alignment.py.
     Raises ModelUnavailable if the model can't be downloaded or loaded."""
     spec = MODELS[model_id]
     model = await _ensure_loaded(model_id)
+    if want_words:
+        warm_aligner(may_download=True)
     async with _gen_lock:
         kwargs = {**spec.generate_kwargs, **voice_kwargs(spec, voice)}
         kwargs["text"] = text
@@ -165,4 +202,12 @@ async def synth(model_id: str, text: str, voice: str, speed: float) -> tuple[byt
             return audio, sample_rate or getattr(model, "sample_rate", 24000)
 
         audio, sample_rate = await asyncio.to_thread(run)
-        return wav_bytes(audio, sample_rate), sample_rate, applied
+        words = []
+        if want_words and _aligner is not None:
+            try:
+                words = await asyncio.to_thread(
+                    alignment.align, _aligner, audio, sample_rate, text
+                )
+            except Exception:
+                log.exception("word timing failed (len=%d)", len(text))
+        return wav_bytes(audio, sample_rate), sample_rate, applied, words

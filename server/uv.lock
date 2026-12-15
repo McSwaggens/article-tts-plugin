@@ -1550,6 +1550,7 @@ dependencies = [
     { name = "misaki", extra = ["en"] },
     { name = "mlx-audio" },
     { name = "numpy" },
+    { name = "scipy" },
     { name = "uvicorn" },
 ]
 
@@ -1562,6 +1563,7 @@ requires-dist = [
     { name = "misaki", extras = ["en"], specifier = ">=0.9.4" },
     { name = "mlx-audio", specifier = ">=0.6.2" },
     { name = "numpy" },
+    { name = "scipy" },
     { name = "uvicorn" },
 ]
 

@@ -61,12 +61,13 @@ Open an article, click the toolbar speaker icon, press ▶.
 
 Without opening the popup:
 
-- **Right-click → Read from here** starts the article at the sentence under the
-  pointer. On an image or gap inside the article it starts at the next
-  sentence; outside the article it tells you so and reads nothing.
-- **Right-click → Read selection** reads only the selected text, on any normal
-  page, article or not. Text selected in a form field or an embedded frame is
-  read without highlighting.
+- **Right-click → Read aloud** starts the article at the word under the pointer,
+  or at the one word you selected, and reads on from there. On an image or gap
+  inside the article it starts at the next sentence; outside the article it
+  tells you so and reads nothing.
+- **Select more than one word first** and the same item reads only the
+  selection, on any normal page, article or not. Text selected in a form field
+  or an embedded frame is read without highlighting.
 - **Keyboard shortcuts** (on a Mac, Alt is ⌥ Option):
 
   | Shortcut | Action |
@@ -98,8 +99,12 @@ More details:
   [Fish Audio Community License](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit/blob/main/LICENSE).
 - **Speed**: Kokoro renders speed natively; for Qwen3 and Drama 3 the
   extension stretches the audio. The pitch stays the same either way.
+- **Word highlighting**: the word being spoken is marked within its sentence.
+  The server times the words with Whisper, which adds about 0.2 s per sentence
+  and downloads once (≈ 1.6 GB) in the background the first time you play
+  something. Until it is ready, only sentences are highlighted.
 - **Image captions** are never read, unless you select one and use **Read
-  selection**.
+  aloud**.
 - **Code blocks and tables** are skipped unless you tick them under **More
   options** in the popup. Each choice is remembered and applies the next time
   reading starts; to apply it to the current article, press ⏹ and then ▶.
@@ -119,8 +124,8 @@ More details:
 |---|---|
 | `GET /health` | `{status, loaded, loading, cached, downloads, errors}`, see below |
 | `GET /voices` | models + voices + defaults |
-| `POST /warmup {"model"}` | load a model in the background |
-| `POST /speak {"text","model","voice","speed"}` | returns `audio/wav`; headers `X-Applied-Speed`, `X-Sample-Rate`. `503` if the model can't be downloaded or loaded, with `detail: {code, stage, message}` |
+| `POST /warmup {"model","words"}` | load a model in the background; `words: true` also loads the word-timing model if it is downloaded |
+| `POST /speak {"text","model","voice","speed","words"}` | returns `audio/wav`; headers `X-Applied-Speed`, `X-Sample-Rate`, `X-Words`. With `words: true`, `X-Words` lists `[start, end, ms]` per word (UTF-16 offsets into the text, and when it starts), or `[]` if timings are not available yet. `503` if the model can't be downloaded or loaded, with `detail: {code, stage, message}` |
 
 `GET /health` fields, all keyed by or listing model ids:
 
@@ -157,7 +162,7 @@ curl -sf -X POST http://127.0.0.1:8765/speak \
 - **"Couldn't find an article on this page"** — the page didn't pass
   Readability's article detection (dashboards, web apps, index pages).
 - **"Only code blocks or tables were found here"** — everything readable on the
-  page is being skipped; tick **Code blocks** or **Tables** under **Also read**
+  page is being skipped; tick them under **More options** in the popup
   and press play again.
 
 ## License

@@ -242,7 +242,7 @@ async function startReading(tabId, request = { type: "EXTRACT_ARTICLE" }) {
 const EXTRACT_ERRORS = {
   "all-skipped": [
     "ALL_SKIPPED",
-    "Only code blocks or tables were found here, and they are being skipped. Tick them under “Also read”, then press play.",
+    "Only code blocks or tables were found here, and they are being skipped. Tick them under “More options”, then press play.",
   ],
   "outside-article": ["OUTSIDE_ARTICLE", "That spot isn't part of the article. Right-click a sentence in the article text."],
   "no-selection": ["NO_SELECTION", "There is no readable text in the selection."],
@@ -305,6 +305,7 @@ async function startReadingInner(tabId, request) {
     title: result.title,
     chunks: result.sentences,
     startIndex: result.startIndex,
+    opening: result.opening,
     modelLoaded: healthLoaded.includes(Player.getSettings().model),
   }).catch(() => {
     Player.stop();
@@ -343,23 +344,25 @@ function clearNotice() {
   browser.browserAction.setTitle({ title: null });
 }
 
+// A single item, so Firefox shows it directly instead of in a submenu.
 browser.menus.create({
-  id: "read-from-here",
-  title: "Read from here",
+  id: "read-aloud",
+  title: "Read aloud",
   contexts: ["page", "link", "image", "selection"],
 });
-browser.menus.create({
-  id: "read-selection",
-  title: "Read selection",
-  contexts: ["selection"],
-});
+
+function wordCount(text) {
+  return text.split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
+}
 
 browser.menus.onClicked.addListener((info, tab) => {
   if (!tab) return;
   // Extraction runs in the top document only. Frames can still have their
   // selected text read (without highlighting).
   const inFrame = !!info.frameId;
-  if (info.menuItemId === "read-selection") {
+  // One word is a starting point, not a passage: on a Mac the right-click itself
+  // selects the word under the pointer.
+  if (wordCount(info.selectionText || "") > 1) {
     startReading(tab.id, {
       type: "EXTRACT_SELECTION",
       inFrame,

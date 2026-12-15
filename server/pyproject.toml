@@ -10,6 +10,7 @@ dependencies = [
     "huggingface-hub>=1.27",
     "uvicorn",
     "numpy",
+    "scipy",
     "misaki[en]>=0.9.4",
     # misaki needs this spaCy model for Kokoro and would otherwise install it at
     # runtime, which fails under launchd (no uv or pip on PATH).

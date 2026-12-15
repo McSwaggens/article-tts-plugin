@@ -3,9 +3,10 @@
 /* Playback engine. Lives in the MV2 persistent background page so audio keeps
    playing while the user browses other tabs.
 
-   Chunks arrive from the content script as { i, text, kind, newBlock }:
+   Chunks arrive from the content script as { i, at, text, kind, newBlock }:
    - i: sentence index (sub-chunks of an oversized sentence share one i, so
      highlighting and skipping operate on whole sentences)
+   - at: where the chunk's text starts within its sentence
    - kind: "heading" | "body" (drives inter-chunk pauses)
    - newBlock: true when the chunk starts a new block element (paragraph pause)
 */
@@ -16,7 +17,9 @@ const Player = (() => {
 
   let ctx = null;
   let currentSource = null;
-  let session = null; // { id, tabId, title, chunks, pos, totalSentences }
+  let session = null; // { id, tabId, title, chunks, pos, totalSentences, opening }
+  // opening: { pos, chunk } | null, a shortened chunk to play at `pos` because
+  // reading starts in the middle of it
   let sessionSeq = 0;
   let playSeq = 0; // bumped by every playChunk/stop; stale invocations bail out
   let status = "idle"; // idle|extracting|loading_model|buffering|playing|paused|error
@@ -28,7 +31,7 @@ const Player = (() => {
   // Wired by main.js.
   let hooks = { onState: () => {}, onServerLost: () => {}, sendToContent: () => {} };
 
-  const cache = new Map(); // key -> { buffer, appliedSpeed, speech }, insertion order = LRU
+  const cache = new Map(); // key -> { buffer, appliedSpeed, words, speech }, insertion order = LRU
   const inflight = new Map(); // key -> Promise of a cache entry
 
   function ensureCtx() {
@@ -77,14 +80,14 @@ const Player = (() => {
     }
     if (inflight.has(key)) return inflight.get(key);
     const p = (async () => {
-      const { arrayBuffer, appliedSpeed } = await ServerClient.speak({
+      const { arrayBuffer, appliedSpeed, words } = await ServerClient.speak({
         text: c.text,
         model: settings.model,
         voice: settings.voice,
         speed: settings.speed,
       });
       const buffer = await ensureCtx().decodeAudioData(arrayBuffer);
-      const entry = { buffer, appliedSpeed, speech: findSpeech(buffer) };
+      const entry = { buffer, appliedSpeed, words, speech: findSpeech(buffer) };
       cache.set(key, entry);
       while (cache.size > LRU_MAX) cache.delete(cache.keys().next().value);
       return entry;
@@ -113,7 +116,34 @@ const Player = (() => {
     }
   }
 
+  let wordTimer = null;
+
+  /* Highlight each word as it is heard. `startAt` is when the clip starts on
+     the audio clock, which stands still while paused, so just look again. */
+  function followWords(c, entry, startAt) {
+    clearTimeout(wordTimer);
+    const rate = settings.speed / entry.appliedSpeed;
+    const times = entry.words.map(w => startAt + (w[2] / 1000 - entry.speech.offset) / rate);
+    let shown = -1;
+    const tick = () => {
+      const heard = ctx.currentTime - (ctx.outputLatency || 0);
+      let k = shown;
+      while (k + 1 < times.length && times[k + 1] <= heard) k++;
+      if (k !== shown) {
+        shown = k;
+        const [start, end] = entry.words[k];
+        hooks.sendToContent({ type: "HIGHLIGHT_WORD", i: c.i, start: c.at + start, end: c.at + end });
+      }
+      if (k + 1 < times.length) {
+        const wait = 1000 * (times[k + 1] - heard);
+        wordTimer = setTimeout(tick, Math.min(100, Math.max(10, wait)));
+      }
+    };
+    tick();
+  }
+
   function stopCurrent() {
+    clearTimeout(wordTimer);
     if (currentSource) {
       currentSource.onended = null;
       try {
@@ -180,7 +210,8 @@ const Player = (() => {
     const isCurrent = () => session === mySession && playSeq === myPlay;
     mySession.pos = pos;
     stalled = false;
-    const c = mySession.chunks[pos];
+    if (mySession.opening && mySession.opening.pos !== pos) mySession.opening = null;
+    const c = mySession.opening ? mySession.opening.chunk : mySession.chunks[pos];
     if (status !== "loading_model") setStatus("buffering");
 
     let entry;
@@ -228,9 +259,11 @@ const Player = (() => {
     const startAt = prevEnd
       ? prevEnd.time + pauseBetween(prevEnd.chunk, c) / settings.speed
       : 0;
-    src.start(Math.max(ctx.currentTime, startAt), clip.offset, clip.duration);
+    const startsAt = Math.max(ctx.currentTime, startAt);
+    src.start(startsAt, clip.offset, clip.duration);
     setStatus(userPaused ? "paused" : "playing");
     hooks.sendToContent({ type: "HIGHLIGHT", i: c.i });
+    followWords(c, entry, startsAt);
     prefetch(pos + 1);
   }
 
@@ -284,16 +317,16 @@ const Player = (() => {
       }
     },
 
-    async start({ tabId, title, chunks, modelLoaded, startIndex = 0 }) {
+    async start({ tabId, title, chunks, modelLoaded, startIndex = 0, opening = null }) {
       stopSession();
       const totalSentences = chunks.length ? chunks[chunks.length - 1].i + 1 : 0;
-      session = { id: ++sessionSeq, tabId, title, chunks, pos: 0, totalSentences };
+      session = { id: ++sessionSeq, tabId, title, chunks, pos: 0, totalSentences, opening };
       userPaused = false;
       if (!modelLoaded) {
         setStatus("loading_model");
         ServerClient.warmup(settings.model);
       }
-      await playChunk(Math.max(0, firstChunkOf(startIndex)));
+      await playChunk(opening ? opening.pos : Math.max(0, firstChunkOf(startIndex)));
     },
 
     /* Silences the current session but keeps its position, so a page that
@@ -352,6 +385,7 @@ const Player = (() => {
         target = firstChunkOf(prevI < 0 ? curI : prevI);
       }
       stopCurrent();
+      session.opening = null;
       playChunk(target);
     },
 
@@ -361,7 +395,8 @@ const Player = (() => {
       if (session) {
         // Restart the current sentence so the new speed applies immediately
         // (usually a cache hit, since speed isn't part of the cache key).
-        const target = firstChunkOf(session.chunks[session.pos].i);
+        const { opening, chunks, pos } = session;
+        const target = opening ? opening.pos : firstChunkOf(chunks[pos].i);
         stopCurrent();
         playChunk(target);
       } else {

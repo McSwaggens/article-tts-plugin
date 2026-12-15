@@ -23,6 +23,7 @@
   const norm = s => s.replace(/\s+/g, " ").trim();
 
   let sentenceRanges = []; // sentence index -> live Range
+  const sentenceTexts = new WeakMap(); // Range -> { text, locate(offset in text) -> [node, offset] }
   let isSkipped = () => false; // element -> inside content the user chose not to hear
 
   const port = browser.runtime.connect({ name: "tts-content" });
@@ -62,6 +63,9 @@
       }
       case "HIGHLIGHT":
         highlight(msg.i);
+        break;
+      case "HIGHLIGHT_WORD":
+        highlightWord(msg);
         break;
       case "CLEAR_HIGHLIGHT":
         clearHighlight();
@@ -227,7 +231,16 @@
       const [en, eo] = locate(nodes, starts, offsets, e);
       range.setStart(sn, so);
       range.setEnd(en, eo);
-      return { text: norm(text.slice(s, e)), range };
+      const raw = text.slice(s, e);
+      let rawOffsets = null; // offset in the normalized text -> offset in raw
+      sentenceTexts.set(range, {
+        text: norm(raw),
+        locate(offset) {
+          rawOffsets ??= [...raw.matchAll(/\s+|\S/g)].flatMap(m => m.index);
+          return locate(nodes, starts, offsets, s + rawOffsets[offset]);
+        },
+      });
+      return { text: norm(raw), range };
     });
   }
 
@@ -293,8 +306,11 @@
         sentenceRanges[si] = s.range;
         let speak = s.text;
         if (kind === "heading" && !/[.!?:]$/.test(speak)) speak += ".";
+        let at = 0;
         splitLong(speak).forEach((part, k) => {
-          chunks.push({ i: si, text: part, kind, newBlock: firstInBlock && k === 0 });
+          at = speak.indexOf(part, at);
+          chunks.push({ i: si, at, text: part, kind, newBlock: firstInBlock && k === 0 });
+          at += part.length;
         });
         si++;
         firstInBlock = false;
@@ -326,18 +342,40 @@
       return { ok: false, reason: "all-skipped" };
     if (chunks.length === 0) return { ok: false, reason: "empty" };
 
-    const startIndex = from ? findStart(from.targetElementId) : 0;
+    const { startIndex, caret } = from ? findStart(from.targetElementId) : { startIndex: 0 };
     if (startIndex < 0) return { ok: false, reason: "outside-article" };
-    return { ok: true, title: found.title, sentences: chunks, startIndex };
+    const opening = caret ? openingAt(chunks, startIndex, caret) : null;
+    // The colour of a word selected by the right-click would cover the highlight.
+    if (from && !getSelection().isCollapsed) getSelection().collapseToStart();
+    return { ok: true, title: found.title, sentences: chunks, startIndex, opening };
   }
 
-  /* Index of the sentence under the right-click, or the next one when the
+  /* Reading starts at the clicked word: the rest of the chunk holding it, as
+     { pos, chunk }. null when that is the whole sentence. */
+  function openingAt(chunks, i, [node, offset]) {
+    const range = sentenceRanges[i];
+    const { text, locate } = sentenceTexts.get(range);
+    const click = new Range();
+    click.setStart(node, offset);
+    const word = [...text.matchAll(/\S+/g)].find(m => {
+      const [n, o] = locate(m.index + m[0].length - 1);
+      return click.comparePoint(n, o) >= 0; // its last letter is at or after the click
+    });
+    if (!word || word.index === 0) return null;
+    const pos = chunks.findLastIndex(c => c.i === i && c.at <= word.index);
+    const chunk = chunks[pos];
+    const rest = chunk.text.slice(word.index - chunk.at);
+    return rest ? { pos, chunk: { ...chunk, at: word.index, text: rest } } : null;
+  }
+
+  /* startIndex: the sentence under the right-click, or the next one when the
      click hit something unread inside the article (image, ad, gap between
-     paragraphs). -1 when it was outside the article. */
+     paragraphs). -1 when it was outside the article.
+     caret: the exact spot as [node, offset], when it is inside that sentence. */
   function findStart(targetElementId) {
     let target = browser.menus.getTargetElement(targetElementId);
     while (target && target.getRootNode() instanceof ShadowRoot) target = target.getRootNode().host;
-    if (!target || !target.isConnected) return -1;
+    if (!target || !target.isConnected) return { startIndex: -1 };
 
     const whole = new Range();
     whole.setStart(sentenceRanges[0].startContainer, sentenceRanges[0].startOffset);
@@ -346,7 +384,7 @@
     const article = whole.commonAncestorContainer;
     if (!article.contains(target) && !target.contains(article)) {
       // Readability drops the headline, but it is an obvious place to start.
-      return target.closest("h1") ? 0 : -1;
+      return { startIndex: target.closest("h1") ? 0 : -1 };
     }
 
     // A right-click moves the caret to the clicked text, which is the only
@@ -354,14 +392,16 @@
     const sel = getSelection();
     if (sel.rangeCount && target.contains(sel.getRangeAt(0).startContainer)) {
       const { startContainer, startOffset } = sel.getRangeAt(0);
-      return sentenceAt(startContainer, startOffset);
+      const startIndex = sentenceAt(startContainer, startOffset);
+      const inside =
+        startIndex >= 0 && sentenceRanges[startIndex].comparePoint(startContainer, startOffset) === 0;
+      return { startIndex, caret: inside ? [startContainer, startOffset] : null };
     }
 
     const visible = sentenceRanges.findIndex(
       r => r.intersectsNode(target) && r.getBoundingClientRect().bottom > 0
     );
-    if (visible >= 0) return visible;
-    return sentenceAt(target, 0);
+    return { startIndex: visible >= 0 ? visible : sentenceAt(target, 0) };
   }
 
   function sentenceAt(node, offset) {
@@ -441,6 +481,7 @@
     const r = sentenceRanges[i];
     if (!r || r.collapsed) return; // page mutated under us — skip gracefully
     CSS.highlights.set("tts-current", new Highlight(r));
+    CSS.highlights.delete("tts-word");
     const rect = r.getBoundingClientRect();
     if (rect.top < 80 || rect.bottom > innerHeight - 80) {
       const el =
@@ -451,8 +492,28 @@
     }
   }
 
+  /* start, end: offsets of the word in the spoken text of sentence i. */
+  function highlightWord({ i, start, end }) {
+    const sentence = sentenceTexts.get(sentenceRanges[i]);
+    if (!sentence || sentenceRanges[i].collapsed) return;
+    const last = Math.min(end, sentence.text.length) - 1; // headings are read with an added "."
+    if (last < start) return;
+    const word = new Range();
+    const [endNode, endOffset] = sentence.locate(last);
+    try {
+      word.setStart(...sentence.locate(start));
+      word.setEnd(endNode, endOffset + 1);
+    } catch {
+      return; // page mutated under us
+    }
+    const mark = new Highlight(word);
+    mark.priority = 1; // above the sentence
+    CSS.highlights.set("tts-word", mark);
+  }
+
   function clearHighlight() {
     try {
+      CSS.highlights.delete("tts-word");
       CSS.highlights.delete("tts-current");
     } catch {}
   }
