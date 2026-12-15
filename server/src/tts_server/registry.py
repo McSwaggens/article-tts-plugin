@@ -52,7 +52,7 @@ MODELS: dict[str, ModelSpec] = {
         id="qwen3",
         repo="Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
         # generate() accepts speed= but measured output duration doesn't track it;
-        # the extension applies playbackRate instead.
+        # the extension stretches the audio instead.
         supports_speed=False,
         # Verified via model.get_supported_speakers() on the downloaded checkpoint.
         voices=(

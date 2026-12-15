@@ -43,9 +43,9 @@ const Player = (() => {
   }
 
   function chunkKey(c) {
-    // Speed is deliberately NOT part of the key: play time compensates via
-    // playbackRate = settings.speed / entry.appliedSpeed, so a buffer rendered
-    // at another speed stays usable and a speed nudge doesn't trash the cache.
+    // Speed is deliberately NOT part of the key: atSpeed() makes up the
+    // difference at play time, so a buffer rendered at another speed stays
+    // usable and a speed nudge doesn't trash the cache.
     return `${settings.model}|${settings.voice}|${hash(c.text)}`;
   }
 
@@ -148,6 +148,23 @@ const Player = (() => {
     return { offset, duration: end - offset };
   }
 
+  // The clip's speech at the chosen speed and its original pitch.
+  function atSpeed(entry) {
+    const rate = settings.speed / entry.appliedSpeed;
+    if (Math.abs(rate - 1) < 0.01) return { buffer: entry.buffer, ...entry.speech };
+    if (!entry.stretched || entry.stretched.rate !== rate) {
+      const { sampleRate } = entry.buffer;
+      const start = Math.floor(entry.speech.offset * sampleRate);
+      const end = start + Math.ceil(entry.speech.duration * sampleRate);
+      const samples = timeStretch(entry.buffer.getChannelData(0).subarray(start, end), sampleRate, rate);
+      const buffer = ensureCtx().createBuffer(1, samples.length, sampleRate);
+      buffer.copyToChannel(samples, 0);
+      entry.stretched = { rate, buffer };
+    }
+    const { buffer } = entry.stretched;
+    return { buffer, offset: 0, duration: buffer.duration };
+  }
+
   // Silence between two consecutive chunks, in seconds at 1x speed.
   function pauseBetween(prev, next) {
     if (next.i === prev.i) return 0.1; // one long sentence split into parts
@@ -194,8 +211,8 @@ const Player = (() => {
     if (!isCurrent()) return;
 
     const src = ensureCtx().createBufferSource();
-    src.buffer = entry.buffer;
-    src.playbackRate.value = settings.speed / entry.appliedSpeed;
+    const clip = atSpeed(entry);
+    src.buffer = clip.buffer;
     src.connect(ctx.destination);
     src.onended = () => {
       if (src !== currentSource) return;
@@ -212,7 +229,7 @@ const Player = (() => {
     const startAt = prevEnd
       ? prevEnd.time + pauseBetween(prevEnd.chunk, c) / settings.speed
       : 0;
-    src.start(Math.max(ctx.currentTime, startAt), entry.speech.offset, entry.speech.duration);
+    src.start(Math.max(ctx.currentTime, startAt), clip.offset, clip.duration);
     setStatus(userPaused ? "paused" : "playing");
     hooks.sendToContent({ type: "HIGHLIGHT", i: c.i });
     prefetch(pos + 1);

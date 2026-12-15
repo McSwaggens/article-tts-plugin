@@ -96,8 +96,8 @@ More details:
   25 GB of memory once loaded. Its narrators are synthetic reference clips in
   `server/src/tts_server/voices/`, and it is covered by the
   [Fish Audio Community License](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit/blob/main/LICENSE).
-- **Speed**: Kokoro renders speed natively (pitch preserved); Qwen3 and
-  Drama 3 use playback-rate adjustment (slight pitch shift at high speeds).
+- **Speed**: Kokoro renders speed natively; for Qwen3 and Drama 3 the
+  extension stretches the audio. The pitch stays the same either way.
 - **Image captions** are never read, unless you select one and use **Read
   selection**.
 - **Code blocks and tables** are skipped unless you tick them under **Also
