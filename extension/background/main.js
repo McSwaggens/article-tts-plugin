@@ -104,7 +104,8 @@ function requestExtraction(port, timeoutMs = 10000) {
     }
     port.onMessage.addListener(onMsg);
     port.onDisconnect.addListener(onDisc);
-    port.postMessage({ type: "EXTRACT_ARTICLE" });
+    const { readCode, readTables } = Player.getSettings();
+    port.postMessage({ type: "EXTRACT_ARTICLE", readCode, readTables });
   });
 }
 
@@ -148,6 +149,13 @@ async function startReadingInner(tabId) {
     if (!result.ok) {
       Player.stop();
       pushState();
+      if (result.reason === "all-skipped") {
+        pushError(
+          "ALL_SKIPPED",
+          "Only code blocks or tables were found here, and they are being skipped. Tick them under “Also read”, then press play."
+        );
+        return;
+      }
       const codes = { "not-readerable": "NOT_READERABLE", empty: "NOT_READERABLE", "mapping-failed": "NOT_READERABLE" };
       pushError(codes[result.reason] || "NOT_READERABLE", "Couldn't find an article on this page.");
       return;
@@ -204,6 +212,9 @@ browser.runtime.onConnect.addListener(port => {
           break;
         case "CMD_SET_VOICE":
           Player.setVoice(msg.model, msg.voice);
+          break;
+        case "CMD_SET_ALSO_READ":
+          Player.setAlsoRead(msg.readCode, msg.readTables);
           break;
         case "CMD_REFRESH_VOICES":
           voicesPayload = null;

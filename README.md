@@ -63,6 +63,12 @@ Open an article, click the toolbar speaker icon, press ▶.
   are fully deterministic.
 - **Speed**: Kokoro renders speed natively (pitch preserved); Qwen3 uses
   playback-rate adjustment (slight pitch shift at high speeds).
+- **Code blocks and tables** are skipped unless you tick them under **Also
+  read** in the popup. Each choice is remembered and applies the next time
+  reading starts; to apply it to the current article, press ⏹ and then ▶.
+  Inline code within a sentence is always read, and so are tables that only
+  lay out the page. Small tables with no header row or caption can look like
+  layout, so they may still be read.
 - A sentence that fails to synthesize is retried once, then skipped — one bad
   sentence won't kill a long article.
 - First Qwen3 sentence takes a few seconds while the model loads; after that
@@ -94,6 +100,9 @@ curl -sf -X POST http://127.0.0.1:8765/speak \
   the page's left toolbar) and press play on the normal page.
 - **"Couldn't find an article on this page"** — the page didn't pass
   Readability's article detection (dashboards, web apps, index pages).
+- **"Only code blocks or tables were found here"** — everything readable on the
+  page is being skipped; tick **Code blocks** or **Tables** under **Also read**
+  and press play again.
 
 ## License
 

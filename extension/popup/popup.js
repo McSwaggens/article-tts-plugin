@@ -50,6 +50,9 @@ function render() {
 
   renderVoices(s);
 
+  $("read-code").checked = s.settings.readCode;
+  $("read-tables").checked = s.settings.readTables;
+
   $("error").hidden = !s.error;
   if (s.error) $("error").textContent = s.error.message || s.error.code;
 }
@@ -100,5 +103,15 @@ $("voice").addEventListener("change", () => {
   const [model, voice] = $("voice").value.split("|");
   port.postMessage({ type: "CMD_SET_VOICE", model, voice });
 });
+
+for (const id of ["read-code", "read-tables"]) {
+  $(id).addEventListener("change", () => {
+    port.postMessage({
+      type: "CMD_SET_ALSO_READ",
+      readCode: $("read-code").checked,
+      readTables: $("read-tables").checked,
+    });
+  });
+}
 
 $("retry").addEventListener("click", () => port.postMessage({ type: "CMD_REFRESH_VOICES" }));

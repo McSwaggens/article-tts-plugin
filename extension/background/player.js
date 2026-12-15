@@ -22,7 +22,7 @@ const Player = (() => {
   let status = "idle"; // idle|extracting|loading_model|buffering|playing|paused|error
   let lastError = null; // { code, message } | null
   let userPaused = false;
-  let settings = { model: "qwen3", voice: "", speed: 1.0 };
+  let settings = { model: "qwen3", voice: "", speed: 1.0, readCode: false, readTables: false };
 
   // Wired by main.js.
   let hooks = { onState: () => {}, sendToContent: () => {} };
@@ -196,10 +196,18 @@ const Player = (() => {
     getSettings: () => ({ ...settings }),
 
     async loadSettings() {
-      const stored = await browser.storage.local.get(["model", "voice", "speed"]);
+      const stored = await browser.storage.local.get([
+        "model",
+        "voice",
+        "speed",
+        "readCode",
+        "readTables",
+      ]);
       if (stored.model) settings.model = stored.model;
       if (stored.voice) settings.voice = stored.voice;
       if (stored.speed) settings.speed = stored.speed;
+      settings.readCode = !!stored.readCode;
+      settings.readTables = !!stored.readTables;
     },
 
     applyDefaults(voicesPayload) {
@@ -288,6 +296,14 @@ const Player = (() => {
       await browser.storage.local.set({ model, voice });
       ServerClient.warmup(model); // load while the current sentence finishes
       hooks.onState(); // takes effect from the next fetched sentence
+    },
+
+    async setAlsoRead(readCode, readTables) {
+      // Used by the next extraction; the article being read is left alone.
+      settings.readCode = readCode;
+      settings.readTables = readTables;
+      await browser.storage.local.set({ readCode, readTables });
+      hooks.onState();
     },
 
     retry() {
