@@ -9,12 +9,24 @@
 
     <div id="server-down" hidden>
       <p class="err-title">TTS server is not running</p>
-      <p>Start it in a terminal with:</p>
-      <code id="start-cmd">uv --directory ~/firefox-tts-2/server run tts-server</code>
-      <button id="retry">Retry</button>
+      <p>In a terminal, go to the folder you cloned this project into and run:</p>
+      <code id="start-cmd">uv --directory server run tts-server</code>
+      <div class="actions">
+        <button id="copy">Copy</button>
+        <button id="retry">Retry</button>
+      </div>
+      <div id="retry-note" class="muted" role="status">Reconnects automatically while this popup is open.</div>
+      <div id="saved-place" class="muted" hidden></div>
     </div>
 
     <div id="main" hidden>
+      <div id="other-tab" hidden>
+        <div class="muted">Reading from another tab</div>
+        <div class="actions">
+          <button id="read-here">Read this page</button>
+          <button id="goto-tab">Go to that tab</button>
+        </div>
+      </div>
       <div id="title" class="muted"></div>
       <div id="preview"></div>
       <div id="transport">

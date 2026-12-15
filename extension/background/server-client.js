@@ -65,6 +65,13 @@ const ServerClient = {
       throw err;
     }
     const appliedSpeed = parseFloat(res.headers.get("X-Applied-Speed") || "1") || 1;
-    return { arrayBuffer: await res.arrayBuffer(), appliedSpeed };
+    try {
+      return { arrayBuffer: await res.arrayBuffer(), appliedSpeed };
+    } catch (e) {
+      // Connection dropped mid-response: not a bad sentence, so don't skip it.
+      const err = new Error("TTS server connection dropped");
+      err.code = "SERVER_LOST";
+      throw err;
+    }
   },
 };

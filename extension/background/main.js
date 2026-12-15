@@ -5,11 +5,13 @@
 const popupPorts = new Set();
 const contentPorts = new Map(); // tabId -> live "tts-content" port (all injected tabs)
 let contentPort = null; // port of the tab currently being read
-let contentTabId = null;
 let starting = false; // guards against concurrent CMD_PLAY during inject/extract
 let voicesPayload = null; // cached GET /voices result
 let serverOk = false;
 let healthLoaded = []; // model ids currently resident on the server
+let pollTimer = null; // pending reconnect check; only while a popup is open
+
+const RECONNECT_POLL_MS = 2000;
 
 function pushState() {
   const msg = {
@@ -27,17 +29,48 @@ function pushState() {
 
 async function refreshServerInfo() {
   const health = await ServerClient.health();
+  const reconnected = !!health && !serverOk;
   serverOk = !!health;
   healthLoaded = health ? health.loaded : [];
-  if (serverOk && !voicesPayload) {
-    voicesPayload = await ServerClient.voices();
-    if (voicesPayload) Player.applyDefaults(voicesPayload);
+  if (reconnected || (serverOk && !voicesPayload)) {
+    const voices = await ServerClient.voices();
+    if (voices) {
+      voicesPayload = voices;
+      Player.applyDefaults(voices);
+    }
   }
+  if (serverOk) Player.serverBack();
   pushState();
+  scheduleReconnectPoll();
+  return serverOk;
+}
+
+function scheduleReconnectPoll() {
+  if (pollTimer || serverOk || popupPorts.size === 0) return;
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    if (!serverOk && popupPorts.size > 0) refreshServerInfo();
+  }, RECONNECT_POLL_MS);
+}
+
+/* Continue the current session from its saved sentence. After a SERVER_LOST
+   the server is checked first, so a dead server leaves the place untouched. */
+async function resumeReading() {
+  if (starting) return;
+  if (Player.snapshot().status === "error") {
+    if (!(await refreshServerInfo())) return;
+    if (Player.snapshot().status !== "paused") return; // stopped or resumed meanwhile
+  }
+  Player.resume(healthLoaded.includes(Player.getSettings().model));
 }
 
 Player.setHooks({
   onState: pushState,
+  onServerLost() {
+    serverOk = false;
+    healthLoaded = [];
+    scheduleReconnectPoll();
+  },
   sendToContent(msg) {
     if (contentPort) {
       try {
@@ -119,7 +152,8 @@ async function startReading(tabId) {
 }
 
 async function startReadingInner(tabId) {
-  Player.stop();
+  // An existing session (another tab) is only replaced once the new page has
+  // been extracted; every failure before that keeps the user's place.
   await refreshServerInfo();
   if (!serverOk) return; // popup renders the server-down panel from STATE
   const tab = await browser.tabs.get(tabId).catch(() => null);
@@ -131,38 +165,35 @@ async function startReadingInner(tabId) {
     return;
   }
   Player.markExtracting();
+  let port;
+  let result;
   try {
     const portPromise = waitForContentPort(tabId);
     portPromise.catch(() => {}); // avoid unhandled rejection if injection throws first
     await ensureInjected(tabId);
-    const port = await portPromise;
-    if (contentPort && contentPort !== port) {
-      try {
-        contentPort.postMessage({ type: "CLEAR_HIGHLIGHT" });
-      } catch {}
-    }
-    contentPort = port;
-    contentTabId = tabId;
-
-    const result = await requestExtraction(port);
-    if (!result.ok) {
-      Player.stop();
-      pushState();
-      const codes = { "not-readerable": "NOT_READERABLE", empty: "NOT_READERABLE", "mapping-failed": "NOT_READERABLE" };
-      pushError(codes[result.reason] || "NOT_READERABLE", "Couldn't find an article on this page.");
-      return;
-    }
-    const settings = Player.getSettings();
-    await Player.start({
-      tabId,
-      title: result.title,
-      chunks: result.sentences,
-      modelLoaded: healthLoaded.includes(settings.model),
-    });
+    port = await portPromise;
+    result = await requestExtraction(port);
   } catch (e) {
-    Player.stop();
+    Player.cancelExtracting();
     pushError("INJECT_FAILED", "Can't read this page (extension pages and PDFs are not supported).");
+    return;
   }
+  if (!result.ok) {
+    Player.cancelExtracting();
+    pushError("NOT_READERABLE", "Couldn't find an article on this page.");
+    return;
+  }
+
+  Player.stop(); // clears the highlight in the previously read tab
+  contentPort = port;
+  // Not awaited: it settles only once the first sentence is ready, and the
+  // user may want to switch to yet another page while a model loads.
+  Player.start({
+    tabId,
+    title: result.title,
+    chunks: result.sentences,
+    modelLoaded: healthLoaded.includes(Player.getSettings().model),
+  });
 }
 
 let transientError = null;
@@ -180,18 +211,24 @@ function pushError(code, message) {
 browser.runtime.onConnect.addListener(port => {
   if (port.name === "tts-popup") {
     popupPorts.add(port);
-    port.onDisconnect.addListener(() => popupPorts.delete(port));
+    port.onDisconnect.addListener(() => {
+      popupPorts.delete(port);
+      if (popupPorts.size === 0) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+    });
     port.onMessage.addListener(async msg => {
       switch (msg.type) {
         case "CMD_PLAY":
-          if (Player.snapshot().status === "paused" && msg.tabId === contentTabId) Player.resume();
-          else startReading(msg.tabId);
+          if (Player.snapshot().tabId !== msg.tabId) startReading(msg.tabId);
+          else if (["paused", "error"].includes(Player.snapshot().status)) resumeReading();
           break;
         case "CMD_PAUSE":
           Player.pause();
           break;
         case "CMD_RESUME":
-          Player.resume();
+          resumeReading();
           break;
         case "CMD_STOP":
           Player.stop();
@@ -205,10 +242,13 @@ browser.runtime.onConnect.addListener(port => {
         case "CMD_SET_VOICE":
           Player.setVoice(msg.model, msg.voice);
           break;
-        case "CMD_REFRESH_VOICES":
-          voicesPayload = null;
-          Player.retry(); // resumes in place after a SERVER_LOST
-          refreshServerInfo();
+        case "CMD_RETRY":
+          // Resumes in place after a SERVER_LOST; otherwise only reconnects.
+          if (Player.snapshot().status === "error") await resumeReading();
+          else await refreshServerInfo();
+          try {
+            port.postMessage({ type: "RETRY_RESULT", ok: serverOk });
+          } catch {} // popup closed meanwhile
           break;
       }
     });
@@ -222,7 +262,6 @@ browser.runtime.onConnect.addListener(port => {
       if (tabId != null && contentPorts.get(tabId) === port) contentPorts.delete(tabId);
       if (port === contentPort) {
         contentPort = null;
-        contentTabId = null;
         Player.tabClosed(tabId);
       }
     });

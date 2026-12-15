@@ -16,9 +16,6 @@ body {
     color: #fbfbfe;
     border-color: #5b5b66;
   }
-  code {
-    background: #1c1b22;
-  }
 }
 .muted {
   opacity: 0.7;
@@ -92,16 +89,35 @@ code {
   display: block;
   padding: 6px 8px;
   margin: 6px 0 10px;
-  background: #f0f0f4;
+  background: rgba(128, 128, 128, 0.18); /* works in light and dark */
   border-radius: 6px;
   font-family: ui-monospace, monospace;
   font-size: 11px;
   user-select: all;
   word-break: break-all;
 }
-#retry {
+.actions {
+  display: flex;
+  gap: 8px;
+  margin: 6px 0;
+}
+.actions button {
   padding: 6px 14px;
   border-radius: 6px;
   border: 1px solid #ccc;
   cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#other-tab {
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.35);
+}
+#server-down:not([hidden]) + #main {
+  margin: 10px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid rgba(128, 128, 128, 0.35);
 }

@@ -10,12 +10,15 @@ let activeTabId = null;
 
 browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
   activeTabId = tab ? tab.id : null;
+  if (state) render();
 });
 
 port.onMessage.addListener(msg => {
   if (msg.type === "STATE") {
     state = msg;
     render();
+  } else if (msg.type === "RETRY_RESULT") {
+    showRetryResult(msg.ok);
   }
 });
 
@@ -33,24 +36,33 @@ function render() {
   const s = state;
   $("connecting").hidden = true;
   $("server-down").hidden = s.serverOk;
-  $("main").hidden = !s.serverOk;
-  if (!s.serverOk) return;
+  // A session outlives the server: keep its controls next to the panel.
+  const hasSession = s.total > 0;
+  $("main").hidden = !s.serverOk && !hasSession;
+  const lost = !!s.error && s.error.code === "SERVER_LOST";
+  $("saved-place").hidden = !lost;
+  if (lost) $("saved-place").textContent = `Your place is saved at sentence ${s.index} of ${s.total}.`;
+  if ($("main").hidden) return;
 
+  const extracting = s.status === "extracting";
   const busy = s.status === "playing" || s.status === "buffering" || s.status === "loading_model";
+  $("other-tab").hidden = !hasSession || activeTabId == null || s.tabId === activeTabId;
+  $("read-here").disabled = extracting || !s.serverOk;
+  $("playpause").disabled = extracting;
   $("playpause").textContent = busy ? "⏸" : "▶";
   $("title").textContent = s.title || "";
   $("preview").textContent = s.sentencePreview || "";
   $("status").textContent =
-    (STATUS_TEXT[s.status] || s.status) + (s.total ? ` — sentence ${s.index} of ${s.total}` : "");
+    (STATUS_TEXT[s.status] || s.status) + (hasSession && !extracting ? ` — sentence ${s.index} of ${s.total}` : "");
 
-  for (const id of ["back", "fwd", "stop"]) $(id).disabled = !s.total;
+  for (const id of ["back", "fwd", "stop"]) $(id).disabled = !hasSession || extracting;
 
   if (document.activeElement !== $("speed")) $("speed").value = s.settings.speed;
   $("speedval").textContent = Number(s.settings.speed).toFixed(2) + "x";
 
   renderVoices(s);
 
-  $("error").hidden = !s.error;
+  $("error").hidden = !s.error || lost; // the server-down panel covers "lost"
   if (s.error) $("error").textContent = s.error.message || s.error.code;
 }
 
@@ -79,7 +91,8 @@ $("playpause").addEventListener("click", () => {
   if (!state) return;
   if (state.status === "playing" || state.status === "buffering" || state.status === "loading_model") {
     port.postMessage({ type: "CMD_PAUSE" });
-  } else if (state.status === "paused") {
+  } else if (state.total) {
+    // Paused, or stopped by a lost server: continue from the saved sentence.
     port.postMessage({ type: "CMD_RESUME" });
   } else {
     port.postMessage({ type: "CMD_PLAY", tabId: activeTabId });
@@ -101,4 +114,50 @@ $("voice").addEventListener("change", () => {
   port.postMessage({ type: "CMD_SET_VOICE", model, voice });
 });
 
-$("retry").addEventListener("click", () => port.postMessage({ type: "CMD_REFRESH_VOICES" }));
+$("read-here").addEventListener("click", () => {
+  port.postMessage({ type: "CMD_PLAY", tabId: activeTabId });
+});
+
+$("goto-tab").addEventListener("click", async () => {
+  const tab = await browser.tabs.get(state.tabId).catch(() => null);
+  if (!tab) return;
+  // Issued together: focusing another window can close this popup mid-way.
+  await Promise.allSettled([
+    browser.tabs.update(tab.id, { active: true }),
+    browser.windows.update(tab.windowId, { focused: true }),
+  ]);
+  window.close();
+});
+
+let copyTimer = null;
+$("copy").addEventListener("click", async () => {
+  let label = "Copied";
+  try {
+    await navigator.clipboard.writeText($("start-cmd").textContent);
+  } catch {
+    getSelection().selectAllChildren($("start-cmd"));
+    label = "Press ⌘C";
+  }
+  $("copy").textContent = label;
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => ($("copy").textContent = "Copy"), 1500);
+});
+
+const RETRY_MIN_MS = 400; // a refused connection fails instantly; keep "Checking…" visible
+let retryStarted = 0;
+
+$("retry").addEventListener("click", () => {
+  retryStarted = Date.now();
+  $("retry").disabled = true;
+  $("retry-note").textContent = "Checking…";
+  port.postMessage({ type: "CMD_RETRY" });
+});
+
+function showRetryResult(ok) {
+  setTimeout(() => {
+    $("retry").disabled = false;
+    $("retry-note").textContent = ok
+      ? "Reconnects automatically while this popup is open."
+      : "Still can't reach the server. Checking again automatically.";
+  }, Math.max(0, retryStarted + RETRY_MIN_MS - Date.now()));
+}

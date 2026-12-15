@@ -22,10 +22,11 @@ const Player = (() => {
   let status = "idle"; // idle|extracting|loading_model|buffering|playing|paused|error
   let lastError = null; // { code, message } | null
   let userPaused = false;
+  let stalled = false; // session has a position but no audio loaded or on its way
   let settings = { model: "qwen3", voice: "", speed: 1.0 };
 
   // Wired by main.js.
-  let hooks = { onState: () => {}, sendToContent: () => {} };
+  let hooks = { onState: () => {}, onServerLost: () => {}, sendToContent: () => {} };
 
   const cache = new Map(); // key -> { buffer, appliedSpeed }, insertion order = LRU
   const inflight = new Map(); // key -> Promise<{ buffer, appliedSpeed }>
@@ -134,6 +135,7 @@ const Player = (() => {
     const myPlay = ++playSeq;
     const isCurrent = () => session === mySession && playSeq === myPlay;
     mySession.pos = pos;
+    stalled = false;
     const c = mySession.chunks[pos];
     if (status !== "loading_model") setStatus("buffering");
 
@@ -143,8 +145,10 @@ const Player = (() => {
     } catch (e) {
       if (!isCurrent()) return;
       if (e.code === "SERVER_LOST") {
-        // Keep the session and position so Retry can resume in place.
+        // Keep the session and position so play/Retry can resume in place.
         stopCurrent();
+        stalled = true;
+        hooks.onServerLost();
         setStatus("error", { code: "SERVER_LOST", message: "TTS server stopped responding." });
         return;
       }
@@ -183,6 +187,7 @@ const Player = (() => {
     stopCurrent();
     if (session) hooks.sendToContent({ type: "CLEAR_HIGHLIGHT" });
     session = null;
+    stalled = false;
     userPaused = false;
     if (ctx && ctx.state === "suspended") ctx.resume(); // leave ctx ready for next session
     setStatus("idle");
@@ -227,8 +232,18 @@ const Player = (() => {
       await playChunk(0);
     },
 
+    /* Silences the current session but keeps its position, so a page that
+       turns out to be unreadable doesn't cost the user their place. */
     markExtracting() {
+      ++playSeq;
+      stopCurrent();
+      stalled = !!session;
       setStatus("extracting");
+    },
+
+    cancelExtracting() {
+      if (session) userPaused = true;
+      setStatus(session ? "paused" : "idle");
     },
 
     pause() {
@@ -238,10 +253,18 @@ const Player = (() => {
       setStatus("paused");
     },
 
-    resume() {
+    resume(modelLoaded = true) {
       if (!session) return;
       userPaused = false;
       if (ctx) ctx.resume();
+      if (stalled) {
+        if (!modelLoaded) {
+          setStatus("loading_model"); // e.g. the server was restarted
+          ServerClient.warmup(settings.model);
+        }
+        playChunk(session.pos);
+        return;
+      }
       setStatus("playing");
     },
 
@@ -290,12 +313,12 @@ const Player = (() => {
       hooks.onState(); // takes effect from the next fetched sentence
     },
 
-    retry() {
-      if (session && lastError && lastError.code === "SERVER_LOST") {
-        playChunk(session.pos);
-        return true;
-      }
-      return false;
+    /* The server answers again after a SERVER_LOST: wait, paused, at the saved
+       sentence. Audio only restarts when the user asks for it. */
+    serverBack() {
+      if (!session || status !== "error") return;
+      userPaused = true;
+      setStatus("paused");
     },
 
     tabClosed(tabId) {
@@ -303,6 +326,7 @@ const Player = (() => {
         ++playSeq;
         session = null; // content port is already gone; no CLEAR_HIGHLIGHT possible
         stopCurrent();
+        stalled = false;
         userPaused = false;
         setStatus("idle", { code: "PAGE_GONE", message: "Page was closed or navigated." });
       }
