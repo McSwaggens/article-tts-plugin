@@ -215,7 +215,7 @@ const Player = (() => {
       }
     },
 
-    async start({ tabId, title, chunks, modelLoaded }) {
+    async start({ tabId, title, chunks, modelLoaded, startIndex = 0 }) {
       stopSession();
       const totalSentences = chunks.length ? chunks[chunks.length - 1].i + 1 : 0;
       session = { id: ++sessionSeq, tabId, title, chunks, pos: 0, totalSentences };
@@ -224,7 +224,7 @@ const Player = (() => {
         setStatus("loading_model");
         ServerClient.warmup(settings.model);
       }
-      await playChunk(0);
+      await playChunk(Math.max(0, firstChunkOf(startIndex)));
     },
 
     markExtracting() {

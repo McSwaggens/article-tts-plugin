@@ -55,6 +55,31 @@ attached to this repo's Releases.
 
 Open an article, click the toolbar speaker icon, press ▶.
 
+Without opening the popup:
+
+- **Right-click → Read from here** starts the article at the sentence under the
+  pointer. On an image or gap inside the article it starts at the next
+  sentence; outside the article it tells you so and reads nothing.
+- **Right-click → Read selection** reads only the selected text, on any normal
+  page, article or not. Text selected in a form field or an embedded frame is
+  read without highlighting.
+- **Keyboard shortcuts** (on a Mac, Alt is ⌥ Option):
+
+  | Shortcut | Action |
+  |---|---|
+  | `Alt+Shift+P` | Play / pause; reads the current tab's article when idle |
+  | `Alt+Shift+.` | Next sentence |
+  | `Alt+Shift+,` | Previous sentence |
+
+  Change them in `about:addons` → gear menu → **Manage Extension Shortcuts**.
+
+If one of these fails, a message appears in the page and the toolbar icon shows
+a "!" badge with the reason in its tooltip. On pages Firefox protects (such as
+`about:` pages) only the badge is possible, so pin the icon to the toolbar to
+see it.
+
+More details:
+
 - Use the extension on the **normal** page, not in Reader View — Firefox
   blocks all extensions inside `about:reader`, so this extension does its own
   reader-style extraction instead.
