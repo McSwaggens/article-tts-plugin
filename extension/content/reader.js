@@ -216,8 +216,9 @@
     // Text without a parent came from a form field or frame: keep its lines.
     const keepLines = !parent || parent.closest("pre");
     // Blank out footnote marks such as "[1]": they aren't read, and the
-    // segmenter would break inside them.
-    if (!keepLines) text = text.replace(/\[(?:\d{1,3}|[a-z]|note \d+|citation needed)\]/g, m => " ".repeat(m.length));
+    // segmenter would break inside them. They follow their word directly, unlike
+    // an editor's "we lost [12] aircraft".
+    if (!keepLines) text = text.replace(/(?<=[\p{L}\p{N}.,;:!?)\]”’%]["']?)\[(?:\d{1,3}|[a-z]|note \d+|citation needed)\]/gu, m => " ".repeat(m.length));
     if (!norm(text)) return [];
 
     // Intl.Segmenter ends a sentence at every line break, but in HTML a line

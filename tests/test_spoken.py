@@ -21,6 +21,8 @@ class SpokenTest(unittest.TestCase):
         self.check([
             ("Actually, [it was Air Force] Gen. X.", "Actually, it was Air Force General X."),
             ("It opened.[1] Rebuilt.[12]", "It opened. Rebuilt."),
+            ('He said "no."[3] Then.', 'He said "no." Then.'),
+            ("This is [a] win; we lost [12] jets.", "This is a win; we lost 12 jets."),
         ])
 
     def test_units(self):
@@ -43,7 +45,10 @@ class SpokenTest(unittest.TestCase):
 
     def test_nm_by_article(self):
         self.check([("The aircraft's laser works at 1,064nm.", "The aircraft's laser works at 1,064 nanometers."),
-                    ("It reaches 28nm.", "It reaches 28 nautical miles.")], NAVY)
+                    ("It reaches 28nm.", "It reaches 28 nautical miles."),
+                    ("A 10nm wide zone.", "A 10 nautical mile wide zone."),
+                    ("It flew 150nm in light rain.", "It flew 150 nautical miles in light rain."),
+                    ("It is only 5nm thick.", "It is only 5 nanometers thick.")], NAVY)
         self.check([("It flew 12nm off the coast.", "It flew 12 nautical miles off the coast."),
                     ("It reaches 28nm.", "It reaches 28 nanometers.")], CHIPS)
 
@@ -59,6 +64,9 @@ class SpokenTest(unittest.TestCase):
             ("He likes art. 5 paintings sold.", "He likes art. 5 paintings sold."),
             ("Big Tech. won.", "Big Tech. won."),
             ("On Elm Rd.", "On Elm Road."),
+            ("Del. Smith left Dover, Del., today.", "Del. Smith left Dover, Delaware, today."),
+            ("They met in Va. Troops left.", "They met in Virginia. Troops left."),
+            ("The Va. Senate met.", "The Virginia Senate met."),
         ])
 
     def test_word_timings_point_at_the_original(self):

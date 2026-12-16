@@ -40,17 +40,21 @@ _ANYWHERE = _table("""
     Wis Wisconsin, Wyo Wyoming""")
 # Only before the end of the sentence, where it could also be a word ("after Mass."):
 _NOT_LAST = _table("""
-    Ark Arkansas, Conn Connecticut, Del Delaware, Ill Illinois, Ind Indiana, La Louisiana,
+    Ark Arkansas, Conn Connecticut, Ill Illinois, Ind Indiana, La Louisiana,
     Mass Massachusetts, Miss Mississippi, Mo Missouri, Mont Montana, Ore Oregon,
     Pa Pennsylvania, Penn Pennsylvania, Wash Washington""")
 
+# A footnote mark follows its word directly; "we lost [12] aircraft" is an edit.
+_AFTER_WORD = r"(?:(?<=[\w.,;:!?)\]”’%])|(?<=[\w.,;:!?)\]”’%][\"']))"
+
 _RULES = re.compile(
-    r"(?P<ref>\[(?:\d{1,3}|[a-z]|note \d+|citation needed)\])"  # footnote marks
+    r"(?P<ref>" + _AFTER_WORD + r"\[(?:\d{1,3}|[a-z]|note \d+|citation needed)\])"  # footnote marks
     r"|(?P<mark>[\[\]]|<\||\|>)"  # what would start or end a cue
     r"|(?<=\d)(?P<sep>[\s-]?)(?P<unit>nm|NM|ft|kts)(?![\w/]|-lb)"
     r"|\b(?P<name>" + "|".join(NAMES) + r")\b"
     r"|\b(?P<numbered>" + "|".join(_NUMBERED) + r")\.(?=\s?\d)"
     r"|\bTech\.(?=\s+Sgt\.)"
+    r"|(?<=[a-z],\s)Del\.(?=,)"  # "Dover, Del.," but not "Del. Smith", a delegate
     r"|\b(?P<title>" + "|".join(t for t in _TITLES if t != "Tech") + r")\.(?=\s+(?:of\b|[^\w\s]?[A-Z]))"
     r"|\b(?P<anywhere>" + "|".join(_ANYWHERE) + r")\."
     r"|\b(?P<not_last>" + "|".join(_NOT_LAST) + r")\.(?=,|\s+\w)"
@@ -59,13 +63,16 @@ _NANO_THING = (
     r"(?:chips?|process(?:es|ors?)?|nodes?|technology|transistors?|gates?|wafers?|films?|layers?"
     r"|coatings?|(?:nano)?particles?|lasers?|light|wavelengths?)"
 )
+# One more word may stand before the thing: "a 5nm stealth coating", not "in light rain".
+_MIDDLE = r"(?:(?!(?:in|with|at|on|of|by|to|from|for|through|under|using|and|or)\b)[\w-]+ )?"
 # A measurement in front of one of these is an adjective: "a 350 nautical mile radius".
 _ADJECTIVE = re.compile(
-    r"\s+(?:combat|strike|radius|range|wingspan|runway|(?:[\w-]+ )?" + _NANO_THING + r")\b", re.I
+    r"\s+(?:combat|strike|radius|range|wingspan|runway|wide (?!and\b|at\b)\w+|" + _MIDDLE + _NANO_THING + r")\b|-\w", re.I
 )
 
 # "nm" is nautical miles or nanometers. First the words around the number:
-_NANO_AFTER = re.compile(r"[\s-]+(?:(?:[\w-]+ )?" + _NANO_THING + r"|thick|thin|wide|in diameter)\b", re.I)
+_NANO_AFTER = re.compile(r"[\s-]+(?:" + _MIDDLE + _NANO_THING + r"|thick|thin)\b", re.I)
+_SIZE_AFTER = re.compile(r"[\s-]+(?:wide|in diameter)\b", re.I)  # either, so the topic goes first
 _NAUTICAL_AFTER = re.compile(
     r"[\s-]+(?:(?:combat |strike )?(?:radius|range)|away|off(?:shore)?|downrange|out to sea"
     r"|(?:to the )?(?:north|south|east|west)\w*)\b",
@@ -137,13 +144,13 @@ def _replacement(m: re.Match, context: str) -> str:
     if m["title"]:
         return _TITLES[m["title"]]
     if m["anywhere"]:
-        # The "." may also end the sentence.
-        ends = not re.search(r"\w", m.string[m.end() :])
-        return _ANYWHERE[m["anywhere"]] + ("." if ends else "")
+        return _ANYWHERE[m["anywhere"]] + ("." if _ends_sentence(m) else "")
     if m["not_last"]:
-        return _NOT_LAST[m["not_last"]]
+        return _NOT_LAST[m["not_last"]] + ("." if _ends_sentence(m) else "")
     if m.group().startswith("Tech"):
         return _TITLES["Tech"]
+    if m.group() == "Del.":
+        return "Delaware"
     if not m["unit"]:
         return ""
     number = re.search(r"[\d,.]*$", m.string[: m.start()]).group().strip(",.").replace(",", "")
@@ -162,6 +169,15 @@ def _replacement(m: re.Match, context: str) -> str:
     return " " + name
 
 
+def _ends_sentence(m: re.Match) -> bool:
+    """Whether the "." of an abbreviation also ends a sentence."""
+    before, after = m.string[: m.start()], m.string[m.end() :]
+    if not re.search(r"\w", after):
+        return True
+    # "They met in Va. Troops left." but not "the Va. Senate" or "from Fla. Gov. Hill"
+    return bool(re.search(r"(?:\b(?:in|to|from|near)|,)\s$", before) and re.match(r"\s+[A-Z]\w*(?![\w.])", after))
+
+
 def _is_nautical(m: re.Match, number: str, context: str) -> bool:
     after = m.string[m.end() :]
     before = re.sub(r"[\d,.]*$", "", m.string[: m.start()])
@@ -175,6 +191,8 @@ def _is_nautical(m: re.Match, number: str, context: str) -> bool:
         lean = len(_NAUTICAL_TOPIC.findall(text)) - len(_NANO_TOPIC.findall(text))
         if lean:
             return lean > 0
+    if _SIZE_AFTER.match(after):
+        return False
     try:
         return float(number) >= 20  # a small number on its own is more likely a chip
     except ValueError:

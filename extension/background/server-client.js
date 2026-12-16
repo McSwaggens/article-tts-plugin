@@ -47,18 +47,19 @@ const ServerClient = {
      [start, end, ms]: offsets into the text and when that word starts. It is
      empty if the server has no timings (yet). Throws Error with .code:
      "SERVER_LOST" (network), "MODEL_UNAVAILABLE" (weights couldn't be downloaded
-     or loaded; .message says why) or "SYNTH_FAILED" (other HTTP error). */
-  async speak({ text, context, model, voice, speed }) {
+     or loaded; .message says why) "SYNTH_FAILED" (other HTTP error) or "ABORTED" (by `signal`). */
+  async speak({ text, context, model, voice, speed, signal }) {
     let res;
     try {
       res = await fetch((await this.baseUrl()) + "/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, context, model, voice, speed, words: true }),
+        signal,
       });
     } catch (e) {
       const err = new Error("TTS server unreachable");
-      err.code = "SERVER_LOST";
+      err.code = signal.aborted ? "ABORTED" : "SERVER_LOST";
       throw err;
     }
     if (res.status === 503) {
@@ -83,7 +84,7 @@ const ServerClient = {
     } catch (e) {
       // Connection dropped mid-response: not a bad sentence, so don't skip it.
       const err = new Error("TTS server connection dropped");
-      err.code = "SERVER_LOST";
+      err.code = signal.aborted ? "ABORTED" : "SERVER_LOST";
       throw err;
     }
   },

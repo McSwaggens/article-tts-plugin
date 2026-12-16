@@ -11,6 +11,7 @@ import asyncio
 import gc
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import numpy as np
@@ -41,6 +42,10 @@ class ModelUnavailable(Exception):
     def __init__(self, stage: str, message: str):
         super().__init__(message)
         self.stage = stage
+
+
+class Abandoned(Exception):
+    """The client went away before its clip was started."""
 
 
 # The *_ids()/downloads()/errors() readers run on FastAPI worker threads while
@@ -202,26 +207,35 @@ def _free_memory() -> None:
 
 
 async def synth(
-    model_id: str, text: str, voice: str, speed: float, want_words: bool = False, context: str = ""
+    model_id: str,
+    text: str,
+    voice: str,
+    speed: float,
+    want_words: bool = False,
+    context: str = "",
+    is_abandoned: Callable[[], Awaitable[bool]] | None = None,
 ) -> tuple[bytes, int, float, list[tuple[int, int, int]]]:
     """Synthesize one chunk. Returns (wav_bytes, sample_rate, applied_speed,
     words), where words is empty unless wanted and available; see alignment.py.
-    Raises ModelUnavailable if the model can't be downloaded or loaded."""
+    Raises ModelUnavailable if the model can't be downloaded or loaded, and
+    Abandoned if is_abandoned() says so when its turn comes."""
     global _active, _last_used
     _active += 1
     try:
-        return await _synth(model_id, Spoken(text, context), voice, speed, want_words)
+        return await _synth(model_id, Spoken(text, context), voice, speed, want_words, is_abandoned)
     finally:
         _active -= 1
         _last_used = time.monotonic()
 
 
-async def _synth(model_id: str, spoken: Spoken, voice: str, speed: float, want_words: bool):
+async def _synth(model_id: str, spoken: Spoken, voice: str, speed: float, want_words: bool, is_abandoned):
     spec = MODELS[model_id]
     model = await _ensure_loaded(model_id)
     if want_words:
         warm_aligner(may_download=True)
     async with _gen_lock:
+        if is_abandoned and await is_abandoned():
+            raise Abandoned
         kwargs = {**spec.generate_kwargs, **voice_kwargs(spec, voice)}
         kwargs["text"] = spoken.text
         kwargs["voice"] = voice

@@ -8,7 +8,7 @@ import re
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -38,10 +38,11 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="tts-server", lifespan=lifespan)
-# The server only binds loopback; permissive CORS just removes extension-origin friction.
+# Only the extension may call from a browser. Other web pages can reach loopback
+# too, and one request is enough to load a model.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origin_regex=r"moz-extension://.*",
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["X-Applied-Speed", "X-Sample-Rate", "X-Words"],
@@ -101,7 +102,7 @@ async def warmup(body: WarmupBody):
 
 
 @app.post("/speak")
-async def speak(body: SpeakBody):
+async def speak(body: SpeakBody, request: Request):
     spec = get_spec(body.model)
     if spec is None:
         raise HTTPException(400, f"unknown model '{body.model}'")
@@ -116,8 +117,11 @@ async def speak(body: SpeakBody):
 
     try:
         wav, sample_rate, applied, words = await engine.synth(
-            spec.id, text, voice, body.speed, body.words, body.context[:20000]
+            spec.id, text, voice, body.speed, body.words, body.context[:20000],
+            request.is_disconnected,
         )
+    except engine.Abandoned:
+        return Response(status_code=499)  # nobody is listening
     except engine.ModelUnavailable as e:
         raise HTTPException(503, {"code": "MODEL_UNAVAILABLE", "stage": e.stage, "message": str(e)})
     except Exception:

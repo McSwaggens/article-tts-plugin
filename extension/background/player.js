@@ -32,7 +32,7 @@ const Player = (() => {
   let hooks = { onState: () => {}, onServerLost: () => {}, sendToContent: () => {} };
 
   const cache = new Map(); // key -> { buffer, appliedSpeed, words, speech }, insertion order = LRU
-  const inflight = new Map(); // key -> Promise of a cache entry
+  const inflight = new Map(); // key -> { promise of a cache entry, abort }
 
   function ensureCtx() {
     if (!ctx) ctx = new AudioContext();
@@ -86,14 +86,16 @@ const Player = (() => {
       cache.set(key, hit); // refresh LRU position
       return hit;
     }
-    if (inflight.has(key)) return inflight.get(key);
-    const p = (async () => {
+    if (inflight.has(key)) return inflight.get(key).promise;
+    const abort = new AbortController();
+    const promise = (async () => {
       const { arrayBuffer, appliedSpeed, words } = await ServerClient.speak({
         text: c.text,
         context,
         model: settings.model,
         voice: settings.voice,
         speed: settings.speed,
+        signal: abort.signal,
       });
       const buffer = await ensureCtx().decodeAudioData(arrayBuffer);
       const entry = { buffer, appliedSpeed, words, speech: findSpeech(buffer) };
@@ -101,11 +103,23 @@ const Player = (() => {
       while (cache.size > LRU_MAX) cache.delete(cache.keys().next().value);
       return entry;
     })();
-    inflight.set(key, p);
+    const request = { promise, abort };
+    inflight.set(key, request);
     try {
-      return await p;
+      return await promise;
     } finally {
+      if (inflight.get(key) === request) inflight.delete(key);
+    }
+  }
+
+  /* The server makes one clip at a time, so drop requests for sentences that
+     won't be heard: they would hold up the ones that will. */
+  function cancelAllBut(chunks) {
+    const wanted = new Set(chunks.map(chunkKey));
+    for (const [key, request] of inflight) {
+      if (wanted.has(key)) continue;
       inflight.delete(key);
+      request.abort.abort();
     }
   }
 
@@ -126,15 +140,17 @@ const Player = (() => {
   }
 
   let wordTimer = null;
+  let wordTick = null; // looks for the next word to highlight; idle while paused
 
   /* Highlight each word as it is heard. `startAt` is when the clip starts on
-     the audio clock, which stands still while paused, so just look again. */
+     the audio clock, which stands still while paused: resume() looks again. */
   function followWords(c, entry, startAt) {
     clearTimeout(wordTimer);
     const rate = settings.speed / entry.appliedSpeed;
     const times = entry.words.map(w => startAt + (w[2] / 1000 - entry.speech.offset) / rate);
     let shown = -1;
-    const tick = () => {
+    wordTick = () => {
+      clearTimeout(wordTimer);
       const heard = ctx.currentTime - (ctx.outputLatency || 0);
       let k = shown;
       while (k + 1 < times.length && times[k + 1] <= heard) k++;
@@ -143,16 +159,17 @@ const Player = (() => {
         const [start, end] = entry.words[k];
         hooks.sendToContent({ type: "HIGHLIGHT_WORD", i: c.i, start: c.at + start, end: c.at + end });
       }
-      if (k + 1 < times.length) {
+      if (k + 1 < times.length && !userPaused) {
         const wait = 1000 * (times[k + 1] - heard);
-        wordTimer = setTimeout(tick, Math.min(100, Math.max(10, wait)));
+        wordTimer = setTimeout(wordTick, Math.min(100, Math.max(10, wait)));
       }
     };
-    tick();
+    wordTick();
   }
 
   function stopCurrent() {
     clearTimeout(wordTimer);
+    wordTick = null;
     if (currentSource) {
       currentSource.onended = null;
       try {
@@ -222,6 +239,7 @@ const Player = (() => {
     if (mySession.opening && mySession.opening.pos !== pos) mySession.opening = null;
     const c = mySession.opening ? mySession.opening.chunk : mySession.chunks[pos];
     if (status !== "loading_model") setStatus("buffering");
+    cancelAllBut([c, ...mySession.chunks.slice(pos + 1, pos + 1 + PREFETCH)]);
 
     let entry;
     try {
@@ -295,6 +313,7 @@ const Player = (() => {
   function stopSession() {
     ++playSeq; // invalidate any playChunk still awaiting audio
     stopCurrent();
+    cancelAllBut([]);
     if (session) hooks.sendToContent({ type: "CLEAR_HIGHLIGHT" });
     session = null;
     stalled = false;
@@ -387,6 +406,7 @@ const Player = (() => {
         playChunk(session.pos);
         return;
       }
+      if (wordTick) wordTick();
       setStatus("playing");
     },
 
@@ -458,6 +478,7 @@ const Player = (() => {
         ++playSeq;
         session = null; // content port is already gone; no CLEAR_HIGHLIGHT possible
         stopCurrent();
+        cancelAllBut([]);
         stalled = false;
         userPaused = false;
         setStatus("idle", { code: "PAGE_GONE", message: "Page was closed or navigated." });
