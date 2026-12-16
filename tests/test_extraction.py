@@ -35,7 +35,7 @@ result.left = shown("tts-current") + shown("tts-word");
 return result;
 """
 
-CODE = "<p>Before code.</p><pre><code>Let a = 1\nLet b = 2</code></pre><p>After code.</p>"
+CODE = "<p>Before code.</p><pre><code>let a = 1\nlet b = 2</code></pre><p>After code.</p>"
 TABLE = (
     "<p>Before table.</p><table><thead><tr><th>Name</th><th>Size</th></tr></thead>"
     "<tbody><tr><td>Mars</td><td>Small</td></tr></tbody></table><p>After table.</p>"
@@ -101,7 +101,7 @@ class ExtractionTest(unittest.TestCase):
     def test_code_is_read_only_when_wanted(self):
         self.assertEqual(self.texts(CODE), ["Before code.", "After code."])
         self.assertEqual(
-            self.texts(CODE, readCode=True), ["Before code.", "Let a = 1", "Let b = 2", "After code."]
+            self.texts(CODE, readCode=True), ["Before code.", "let a = 1", "let b = 2", "After code."]
         )
 
     def test_tables_are_read_only_when_wanted(self):
@@ -126,6 +126,10 @@ class ExtractionTest(unittest.TestCase):
     def test_line_breaks(self):
         html = "<p>First line<br>Second line</p><p>One sentence\nover two\n  lines.</p>"
         self.assertEqual(self.texts(html), ["First line", "Second line", "One sentence over two lines."])
+        self.assertEqual(self.texts("<p>first line<br>\nsecond line</p>"), ["first line", "second line"])
+        self.assertEqual(
+            self.texts("<pre>if (a) {\n  go();\n}\nstop();</pre>", readCode=True), ["if (a) {", "go();", "stop();"]
+        )
 
     def test_nested_blocks_are_read_once(self):
         html = "<ul><li>Summary text.<p>Details text.</p></li></ul><blockquote><p>Quoted text.</p></blockquote>"
@@ -212,6 +216,10 @@ class ExtractionTest(unittest.TestCase):
             result = self.selection("<p>Page.</p>", fallbackText="From a frame. And more.", **options)
             self.assertEqual([c["text"] for c in result["sentences"]], ["From a frame.", "And more."])
             self.assertEqual([c["shown"] for c in result["sentences"]], ["", ""])
+
+    def test_wrapped_lines_in_a_form_field_stay_together(self):
+        result = self.selection("<p>Page.</p>", fallbackText="One sentence\nover two lines.")
+        self.assertEqual([c["text"] for c in result["sentences"]], ["One sentence over two lines."])
 
     def test_empty_selection(self):
         self.assertEqual(self.selection("<p>Page.</p>")["reason"], "no-selection")

@@ -227,6 +227,9 @@
     const flat = keepLines ? text : text.replace(/[^\S\u2029]/g, " ");
     const pieces = kind === "heading" ? [{ index: 0, segment: flat }] : [...seg.segment(flat)];
 
+    // A <br> or a new line of code ends a sentence whatever follows it. Lines of
+    // a form field or frame may just be wrapped, so isFalseBreak decides there.
+    const hardBreak = parent && keepLines ? /[\n\u2029]/ : /\u2029/;
     const spans = [];
     for (const p of pieces) {
       let s = p.index,
@@ -235,7 +238,8 @@
       while (e > s && /\s/.test(text[e - 1])) e--;
       if (s === e) continue;
       const prev = spans[spans.length - 1];
-      if (prev && isFalseBreak(flat.slice(prev.s, prev.e), flat.slice(s, e))) prev.e = e;
+      const sameLine = prev && !hardBreak.test(flat.slice(prev.e, s));
+      if (sameLine && isFalseBreak(flat.slice(prev.s, prev.e), flat.slice(s, e))) prev.e = e;
       else spans.push({ s, e });
     }
 
