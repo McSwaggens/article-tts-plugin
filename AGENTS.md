@@ -23,10 +23,12 @@ Prefer tabs, CamelCase functions/types, snake_case variables, and early returns 
 
 ## Testing Guidelines
 
-Two automated checks cover how text is split and spoken; there is no coverage threshold. Add a phrase to them when you change those rules:
+Automated checks cover how text is split and spoken, playback, and article extraction; there is no coverage threshold. GitHub runs them on pull requests and on pushes to `master`. Add a case when you change what they cover:
 
 - `uv --directory server run python ../tests/test_spoken.py`: what the server sends to the voice.
 - `uv run --no-project --with selenium python tests/test_sentences.py`: where the extension ends sentences, in headless Firefox.
+- `uv run --no-project --with selenium python tests/test_playback.py`: pausing, skipping, speed changes and lost servers, with a fake server, audio and clock. The cases are in `tests/playback.js`.
+- `uv run --no-project --with selenium python tests/test_extraction.py`: what is read from a page, what is highlighted, and where reading starts.
 
 Also run the README's `/speak` smoke test and listen to the generated WAV. For extension changes, verify article extraction, highlighting, play/pause, sentence skipping, speed, voice selection, and playback across tabs. Test on normal article pages; Firefox blocks extensions in Reader View. Record checks and results in the PR.
 

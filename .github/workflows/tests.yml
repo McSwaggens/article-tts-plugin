@@ -1,0 +1,34 @@
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      # spoken.py needs only the standard library, so skip installing the server:
+      # its MLX packages are meant for Apple Silicon.
+      - name: What the server sends to the voice
+        run: uv run --no-project --python 3.12 python tests/test_spoken.py
+        env:
+          PYTHONPATH: server/src
+      - name: Where the extension ends sentences
+        if: ${{ !cancelled() }}
+        run: uv run --no-project --python 3.12 --with selenium python tests/test_sentences.py
+      - name: Playback
+        if: ${{ !cancelled() }}
+        run: uv run --no-project --python 3.12 --with selenium python tests/test_playback.py
+      - name: What is read from a page
+        if: ${{ !cancelled() }}
+        run: uv run --no-project --python 3.12 --with selenium python tests/test_extraction.py

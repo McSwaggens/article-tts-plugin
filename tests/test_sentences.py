@@ -4,11 +4,8 @@
 """
 
 import sys
-from pathlib import Path
 
-from selenium import webdriver
-
-EXTENSION = Path(__file__).parent.parent / "extension"
+from firefox import READER, firefox
 
 # One sentence each.
 TOGETHER = """
@@ -46,11 +43,7 @@ def cases(text: str) -> list[list[str]]:
 
 def split(paragraphs: list[str]) -> list[list[str]]:
     """The sentences the reader makes of each paragraph."""
-    options = webdriver.FirefoxOptions()
-    options.add_argument("-headless")
-    driver = webdriver.Firefox(options=options)
-    try:
-        driver.get("data:text/html,<body></body>")
+    with firefox() as driver:
         padding = "Filler words, with commas, so that this counts as an article. " * 20
         driver.execute_script(
             "document.body.innerHTML = '<article></article>';"
@@ -58,17 +51,7 @@ def split(paragraphs: list[str]) -> list[list[str]]:
             "  const p = document.createElement('p'); p.textContent = t; document.body.firstChild.append(p); }",
             [padding, *paragraphs, padding],
         )
-        files = ["vendor/Readability-readerable.js", "vendor/Readability.js", "content/reader.js"]
-        chunks = driver.execute_script(
-            "const module = undefined; let receive, result;"
-            "window.__ttsInjected = false;"
-            "const browser = {runtime: {connect: () => ({onDisconnect: {addListener() {}},"
-            "  onMessage: {addListener(f) { receive = f; }}, postMessage(m) { result = m; }})}};"
-            + "\n".join((EXTENSION / f).read_text() for f in files)
-            + "\nreceive({type: 'EXTRACT_ARTICLE'}); return result.sentences;"
-        )
-    finally:
-        driver.quit()
+        chunks = driver.execute_script(READER + "return send({type: 'EXTRACT_ARTICLE'}).sentences;")
     blocks: list[list[str]] = []
     for c in chunks:
         if c["newBlock"]:
