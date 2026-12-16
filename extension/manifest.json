@@ -1,10 +1,11 @@
 {
   "manifest_version": 2,
   "name": "Local Reader TTS",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read articles aloud with a high-quality local neural TTS server (mlx-audio on Apple Silicon).",
   "permissions": [
     "activeTab",
+    "menus",
     "tabs",
     "storage",
     "http://127.0.0.1/*"
@@ -19,6 +20,20 @@
     "default_icon": {
       "48": "icons/icon-48.png",
       "96": "icons/icon-96.png"
+    }
+  },
+  "commands": {
+    "play-pause": {
+      "suggested_key": { "default": "Alt+Shift+P" },
+      "description": "Play / pause (reads the current tab's article when idle)"
+    },
+    "next-sentence": {
+      "suggested_key": { "default": "Alt+Shift+Period" },
+      "description": "Next sentence"
+    },
+    "previous-sentence": {
+      "suggested_key": { "default": "Alt+Shift+Comma" },
+      "description": "Previous sentence"
     }
   },
   "browser_specific_settings": {

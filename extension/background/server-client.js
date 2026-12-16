@@ -36,26 +36,36 @@ const ServerClient = {
       await fetch((await this.baseUrl()) + "/warmup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model }),
+        body: JSON.stringify({ model, words: true }),
       });
     } catch {
       /* best effort */
     }
   },
 
-  /* Resolves to { arrayBuffer, appliedSpeed }. Throws Error with .code:
-     "SERVER_LOST" (network) or "SYNTH_FAILED" (HTTP error). */
-  async speak({ text, model, voice, speed }) {
+  /* Resolves to { arrayBuffer, appliedSpeed, words }. words is a list of
+     [start, end, ms]: offsets into the text and when that word starts. It is
+     empty if the server has no timings (yet). Throws Error with .code:
+     "SERVER_LOST" (network), "MODEL_UNAVAILABLE" (weights couldn't be downloaded
+     or loaded; .message says why) "SYNTH_FAILED" (other HTTP error) or "ABORTED" (by `signal`). */
+  async speak({ text, context, model, voice, speed, signal }) {
     let res;
     try {
       res = await fetch((await this.baseUrl()) + "/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, model, voice, speed }),
+        body: JSON.stringify({ text, context, model, voice, speed, words: true }),
+        signal,
       });
     } catch (e) {
       const err = new Error("TTS server unreachable");
-      err.code = "SERVER_LOST";
+      err.code = signal.aborted ? "ABORTED" : "SERVER_LOST";
+      throw err;
+    }
+    if (res.status === 503) {
+      const { detail } = await res.json().catch(() => ({}));
+      const err = new Error((detail && detail.message) || "The voice model is unavailable.");
+      err.code = "MODEL_UNAVAILABLE";
       throw err;
     }
     if (!res.ok) {
@@ -65,6 +75,17 @@ const ServerClient = {
       throw err;
     }
     const appliedSpeed = parseFloat(res.headers.get("X-Applied-Speed") || "1") || 1;
-    return { arrayBuffer: await res.arrayBuffer(), appliedSpeed };
+    let words = [];
+    try {
+      words = JSON.parse(res.headers.get("X-Words") || "[]");
+    } catch {}
+    try {
+      return { arrayBuffer: await res.arrayBuffer(), appliedSpeed, words };
+    } catch (e) {
+      // Connection dropped mid-response: not a bad sentence, so don't skip it.
+      const err = new Error("TTS server connection dropped");
+      err.code = signal.aborted ? "ABORTED" : "SERVER_LOST";
+      throw err;
+    }
   },
 };

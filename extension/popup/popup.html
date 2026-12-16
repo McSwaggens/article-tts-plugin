@@ -9,30 +9,60 @@
 
     <div id="server-down" hidden>
       <p class="err-title">TTS server is not running</p>
-      <p>Start it in a terminal with:</p>
-      <code id="start-cmd">uv --directory ~/firefox-tts-2/server run tts-server</code>
-      <button id="retry">Retry</button>
+      <p>In a terminal, go to the folder you cloned this project into and run:</p>
+      <code id="start-cmd">uv --directory server run tts-server</code>
+      <div class="actions">
+        <button id="copy">Copy</button>
+        <button id="retry">Retry</button>
+      </div>
+      <div id="retry-note" class="muted" role="status">Reconnects automatically while this popup is open.</div>
+      <div id="saved-place" class="muted" hidden></div>
     </div>
 
     <div id="main" hidden>
-      <div id="title" class="muted"></div>
-      <div id="preview"></div>
-      <div id="transport">
-        <button id="back" title="Previous sentence">⏮</button>
-        <button id="playpause" title="Play / pause">▶</button>
-        <button id="stop" title="Stop">⏹</button>
-        <button id="fwd" title="Next sentence">⏭</button>
+      <div id="other-tab" hidden>
+        <div class="muted">Reading from another tab</div>
+        <div class="actions">
+          <button id="read-here">Read this page</button>
+          <button id="goto-tab">Go to that tab</button>
+        </div>
       </div>
+      <div id="title"></div>
       <div id="status" class="muted"></div>
-      <label class="row">
-        <span>Speed</span>
-        <input type="range" id="speed" min="0.5" max="3" step="0.05">
-        <span id="speedval" class="mono"></span>
-      </label>
-      <label class="row">
-        <span>Voice</span>
+      <div id="position" hidden><div id="position-fill"></div></div>
+      <div id="transport">
+        <button id="back" title="Previous sentence" aria-label="Previous sentence">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.5v14H6zM19 5v14L9.5 12z"/></svg>
+        </button>
+        <button id="playpause" title="Play" aria-label="Play">
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-play"><path d="M8 4.5v15l12-7.5z"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-pause"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg>
+        </button>
+        <button id="fwd" title="Next sentence" aria-label="Next sentence">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5H18v14h-2.5zM5 5v14l9.5-7z"/></svg>
+        </button>
+        <button id="stop" title="Stop" aria-label="Stop">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5h11v11h-11z"/></svg>
+        </button>
+      </div>
+      <div id="model-note" class="muted" hidden></div>
+      <progress id="model-progress" aria-label="Voice model download" hidden></progress>
+      <div id="settings">
+        <label for="voice">Voice</label>
         <select id="voice"></select>
-      </label>
+        <label for="speed">Speed</label>
+        <select id="speed"></select>
+      </div>
+      <details>
+        <summary>More options</summary>
+        <div id="also-read" title="Applies the next time reading starts">
+          <label class="check"><input type="checkbox" id="read-code"> Also read code blocks</label>
+          <label class="check"><input type="checkbox" id="read-tables"> Also read tables</label>
+        </div>
+        <label class="check" title="Makes the first sentence start sooner. Uses about 25 GB of memory even if you don't press play. Never starts a download.">
+          <input type="checkbox" id="preload"> Load voice model when this popup opens
+        </label>
+      </details>
       <div id="error" hidden></div>
     </div>
 
