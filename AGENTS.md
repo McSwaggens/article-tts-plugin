@@ -5,7 +5,7 @@
 - `extension/background/` owns playback, prefetch, and server requests; `content/` extracts articles and highlights sentences; `popup/` contains toolbar controls.
 - `extension/manifest.json` defines permissions, Firefox compatibility, and package version. Assets live in `icons/`; `vendor/` contains Mozilla Readability and should remain unchanged unless deliberately upgrading it.
 - `server/src/tts_server/` contains FastAPI routes (`main.py`), model loading and synthesis (`engine.py`), model/voice definitions (`registry.py`), and WAV encoding (`wavio.py`).
-- `scripts/package.sh` packages the extension; `server/launchd/` provides macOS startup installation. No test directory currently exists.
+- `scripts/package.sh` packages the extension; `server/launchd/` provides macOS startup installation. `tests/` holds the automated checks.
 
 ## Build, Test, and Development Commands
 
@@ -23,7 +23,12 @@ Prefer tabs, CamelCase functions/types, snake_case variables, and early returns 
 
 ## Testing Guidelines
 
-No automated framework or coverage threshold is configured. Run the README's `/speak` smoke test and listen to the generated WAV. For extension changes, verify article extraction, highlighting, play/pause, sentence skipping, speed, voice selection, and playback across tabs. Test on normal article pages; Firefox blocks extensions in Reader View. Record checks and results in the PR.
+Two automated checks cover how text is split and spoken; there is no coverage threshold. Add a phrase to them when you change those rules:
+
+- `uv --directory server run python ../tests/test_spoken.py`: what the server sends to the voice.
+- `uv run --no-project --with selenium python tests/test_sentences.py`: where the extension ends sentences, in headless Firefox.
+
+Also run the README's `/speak` smoke test and listen to the generated WAV. For extension changes, verify article extraction, highlighting, play/pause, sentence skipping, speed, voice selection, and playback across tabs. Test on normal article pages; Firefox blocks extensions in Reader View. Record checks and results in the PR.
 
 ## Commit & Pull Request Guidelines
 

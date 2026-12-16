@@ -102,8 +102,8 @@ More details:
   The server times the words with Whisper, which adds about 0.2 s per sentence
   and downloads once (≈ 1.6 GB) in the background the first time you play
   something. Until it is ready, only sentences are highlighted.
-- **Pronunciation**: units such as `nm`, `ft` and `kts` are spelled out for the
-  voice, and footnote marks such as `[1]` are left out. Add names it gets wrong
+- **Pronunciation**: units such as `nm`, `ft` and `kts` and abbreviations such as
+  `Supt.` and `Blvd.` are spelled out for the voice, and footnote marks such as `[1]` are left out. Add names it gets wrong
   to `NAMES` in `server/src/tts_server/spoken.py`.
 - **Image captions** are never read, unless you select one and use **Read
   aloud**.

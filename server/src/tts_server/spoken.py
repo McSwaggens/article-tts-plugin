@@ -1,7 +1,7 @@
 """Rewrites text so that Drama 3 reads it properly.
 
 Only what it was heard to get wrong: it takes [bracketed text] for a delivery
-cue and leaves it out, and it misreads a few units and names.
+cue and leaves it out, and it misreads some units, names and abbreviations.
 """
 
 import re
@@ -9,11 +9,51 @@ import re
 # Names it reads differently from one time to the next.
 NAMES = {"NGAD": "en-gad"}
 
+
+def _table(text: str) -> dict[str, str]:
+    """"Gen General, Lt Lieutenant" as a dict."""
+    return dict(entry.split(maxsplit=1) for entry in text.replace("\n", " ").split(","))
+
+
+# Abbreviations, written here without their ".". In front of a name:
+_TITLES = _table("""
+    Gen General, Gens Generals, Lt Lieutenant, Lts Lieutenants, Col Colonel, Cols Colonels,
+    Maj Major, Capt Captain, Cpt Captain, Cmdr Commander, Cdr Commander, Adm Admiral,
+    Ens Ensign, Sgt Sergeant, Cpl Corporal, Pfc Private First Class, Pvt Private,
+    Spc Specialist, Brig Brigadier, Tech Technical, Supt Superintendent, Insp Inspector,
+    Det Detective, Ofc Officer, Ald Alderperson, Atty Attorney, Asst Assistant,
+    Sec Secretary, Secs Secretaries, Sen Senator, Sens Senators, Rep Representative,
+    Reps Representatives, Gov Governor, Govs Governors, Drs Doctors, Prof Professor,
+    Profs Professors, Msgr Monsignor""")
+# In front of a number:
+_NUMBERED = _table("""
+    Sec Section, Secs Sections, Art Article, Para Paragraph, Ch Chapter, Eq Equation, Ed Edition,
+    Op Opus, Pt Part, Ver Version, Ref Reference, Flt Flight, Apt Apartment, Ext Extension,
+    Est established, est established, Approx Approximately, approx approximately,
+    Pp Pages, pp pages, p page""")
+# Anywhere:
+_ANYWHERE = _table("""
+    Rd Road, Ave Avenue, Blvd Boulevard, Assn Association, Univ University, Bros Brothers,
+    Ala Alabama, Ariz Arizona, Calif California, Colo Colorado, Fla Florida, Ga Georgia,
+    Kan Kansas, Ky Kentucky, Md Maryland, Mich Michigan, Minn Minnesota, Neb Nebraska,
+    Nev Nevada, Okla Oklahoma, Tenn Tennessee, Tex Texas, Va Virginia, Vt Vermont,
+    Wis Wisconsin, Wyo Wyoming""")
+# Only before the end of the sentence, where it could also be a word ("after Mass."):
+_NOT_LAST = _table("""
+    Ark Arkansas, Conn Connecticut, Del Delaware, Ill Illinois, Ind Indiana, La Louisiana,
+    Mass Massachusetts, Miss Mississippi, Mo Missouri, Mont Montana, Ore Oregon,
+    Pa Pennsylvania, Penn Pennsylvania, Wash Washington""")
+
 _RULES = re.compile(
     r"(?P<ref>\[(?:\d{1,3}|[a-z]|note \d+|citation needed)\])"  # footnote marks
     r"|(?P<mark>[\[\]]|<\||\|>)"  # what would start or end a cue
     r"|(?<=\d)(?P<sep>[\s-]?)(?P<unit>nm|NM|ft|kts)(?![\w/]|-lb)"
     r"|\b(?P<name>" + "|".join(NAMES) + r")\b"
+    r"|\b(?P<numbered>" + "|".join(_NUMBERED) + r")\.(?=\s?\d)"
+    r"|\bTech\.(?=\s+Sgt\.)"
+    r"|\b(?P<title>" + "|".join(t for t in _TITLES if t != "Tech") + r")\.(?=\s+(?:of\b|[^\w\s]?[A-Z]))"
+    r"|\b(?P<anywhere>" + "|".join(_ANYWHERE) + r")\."
+    r"|\b(?P<not_last>" + "|".join(_NOT_LAST) + r")\.(?=,|\s+\w)"
 )
 _NANO_THING = (
     r"(?:chips?|process(?:es|ors?)?|nodes?|technology|transistors?|gates?|wafers?|films?|layers?"
@@ -92,6 +132,18 @@ def _utf16_index(s: str) -> list[int]:
 def _replacement(m: re.Match, context: str) -> str:
     if m["name"]:
         return NAMES[m["name"]]
+    if m["numbered"]:
+        return _NUMBERED[m["numbered"]]
+    if m["title"]:
+        return _TITLES[m["title"]]
+    if m["anywhere"]:
+        # The "." may also end the sentence.
+        ends = not re.search(r"\w", m.string[m.end() :])
+        return _ANYWHERE[m["anywhere"]] + ("." if ends else "")
+    if m["not_last"]:
+        return _NOT_LAST[m["not_last"]]
+    if m.group().startswith("Tech"):
+        return _TITLES["Tech"]
     if not m["unit"]:
         return ""
     number = re.search(r"[\d,.]*$", m.string[: m.start()]).group().strip(",.").replace(",", "")

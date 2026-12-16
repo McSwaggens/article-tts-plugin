@@ -258,15 +258,30 @@
     });
   }
 
+  // A word list as a pattern that matches text ending in one of them and a ".".
+  const endsIn = words => new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${words.trim().replace(/\s+/g, "|")})\\.$`, "u");
   // Abbreviations that are always followed by more of the same sentence.
-  const ALWAYS_JOIN =
-    /(?:^|[^\p{L}\p{N}])(?:Gen|Lt|Col|Maj|Capt|Cmdr|Cdr|Adm|Sgt|Cpl|Pvt|Brig|Sec|Sen|Rep|Gov|Pres|Hon|Rev|Dr|Mr|Mrs|Ms|Prof|St|Mt|vs|e\.g|i\.e|approx)\.$/u;
+  const ALWAYS_JOIN = endsIn(`
+    Gens? Lts? Cols? Maj Capt Cpt Cmdr Cdr Adm Ens Sgt Cpl Pfc Pvt Spc Brig
+    Secs? Sens? Reps? Govs? Pres Supt Insp Det Ofc Ald Atty Asst Hon
+    Drs? Mr Mrs Ms Messrs Mme Mlle Profs? Rev Fr Msgr
+    Mt Ft Natl Intl vs e\\.g i\\.e approx`);
   // Abbreviations that join only when a number follows ("No. 5", "Dec. 14").
-  const JOIN_NUMBER =
-    /(?:^|[^\p{L}\p{N}])(?:No|Nos|Fig|Figs|Vol|Ch|pp?|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.$/u;
-  // Abbreviations and initials that can also end a sentence ("U.S.", "Inc.", "J.").
-  const MAYBE_JOIN =
-    /(?:^|[^\p{L}\p{N}])(?:(?:\p{L}\.)+|(?:Inc|Corp|Co|Ltd|Jr|Sr|Bros|Dept|Calif|Ariz|Nev|Fla|Va|Md|Tex|Wash|Colo|Conn|Mass)\.)$/u;
+  const JOIN_NUMBER = endsIn(`
+    Nos? Figs? Vols? Ch pp? Pp Art Para Pt Eq Ed Op Ver Ref Ext Flt Hwy Rte Apt Est Approx
+    Jan Feb Mar Apr Jun Jul Aug Sept? Oct Nov Dec`);
+  // Days join a date or time ("Tues. Dec. 3", "Sat. 5 p.m.").
+  const DAY = endsIn("Mon Tues? Wed Thurs? Fri Sat Sun");
+  const DATE = /^(?:\d|(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)(?:[a-z]*|\.)(?!\p{L}))/u;
+  // Abbreviations, initials and names that can also end a sentence ("U.S.", "Inc.", "J.").
+  const MAYBE_JOIN = new RegExp(
+    endsIn(`
+      (?:\\p{L}\\.)*\\p{L} Ph\\.D
+      Inc Corp Cos? Ltd Bros Dept Assn Univ Jr Sr St Ave Blvd Rd
+      Ala Ariz Ark Calif Colo Conn Del Fla Ga Ill Ind Kan Ky La Md Mass Mich Minn Miss Mo Mont
+      Neb Nev Okla Ore Pa Penn Tenn Tex Va Vt Wash Wis Wyo`).source + "|(?:^|\\s)Yahoo!$",
+    "u"
+  );
   // "6 p.m." ends a sentence unless a day, month or time zone follows.
   const CLOCK = /(?:^|[^\p{L}\p{N}])[ap]\.m\.$/iu;
   const AFTER_CLOCK =
@@ -281,6 +296,8 @@
     if (prev.length < 4) return true; // tiny fragment, e.g. "1."
     if (ALWAYS_JOIN.test(prev)) return true;
     if (JOIN_NUMBER.test(prev)) return /^\d/.test(next);
+    if (DAY.test(prev)) return DATE.test(next);
+    if (/(?:^|\s)Tech\.$/.test(prev)) return next.startsWith("Sgt.");
     if (CLOCK.test(prev)) return AFTER_CLOCK.test(next);
     return MAYBE_JOIN.test(prev) && !STARTER.test(next);
   }
