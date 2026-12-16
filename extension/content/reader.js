@@ -201,6 +201,7 @@
   /* parts: consecutive pieces of text nodes forming one paragraph, as
      { node, start, text } where `start` is the offset of `text` in the node. */
   function sentencesForParts(parts, kind, seg) {
+    if (parts.length === 0) return [];
     const nodes = [],
       starts = [],
       offsets = [];
@@ -211,14 +212,17 @@
       offsets.push(p.start);
       text += p.text;
     }
+    const parent = parts[0].node.parentElement;
+    // Text without a parent came from a form field or frame: keep its lines.
+    const keepLines = !parent || parent.closest("pre");
+    // Blank out footnote marks such as "[1]": they aren't read, and the
+    // segmenter would break inside them.
+    if (!keepLines) text = text.replace(/\[(?:\d{1,3}|[a-z]|note \d+|citation needed)\]/g, m => " ".repeat(m.length));
     if (!norm(text)) return [];
 
     // Intl.Segmenter ends a sentence at every line break, but in HTML a line
     // break is just a space, unlike a <br>. Swap one-for-one so offsets still
     // match the DOM.
-    // Text without a parent came from a form field or frame: keep its lines.
-    const parent = parts[0].node.parentElement;
-    const keepLines = !parent || parent.closest("pre");
     const flat = keepLines ? text : text.replace(/[^\S\u2029]/g, " ");
     const pieces = kind === "heading" ? [{ index: 0, segment: flat }] : [...seg.segment(flat)];
 
@@ -234,7 +238,8 @@
       else spans.push({ s, e });
     }
 
-    return spans.map(({ s, e }) => {
+    // A lone "* * *" has nothing to say.
+    return spans.filter(({ s, e }) => /[\p{L}\p{N}]/u.test(text.slice(s, e))).map(({ s, e }) => {
       const range = new Range();
       const [sn, so] = locate(nodes, starts, offsets, s);
       const [en, eo] = locate(nodes, starts, offsets, e);
@@ -379,7 +384,7 @@
     const pos = chunks.findLastIndex(c => c.i === i && c.at <= word.index);
     const chunk = chunks[pos];
     const rest = chunk.text.slice(word.index - chunk.at);
-    return rest ? { pos, chunk: { ...chunk, at: word.index, text: rest } } : null;
+    return /[\p{L}\p{N}]/u.test(rest) ? { pos, chunk: { ...chunk, at: word.index, text: rest } } : null;
   }
 
   /* startIndex: the sentence under the right-click, or the next one when the

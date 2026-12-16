@@ -1,12 +1,14 @@
 """Lazy model residency and serialized generation.
 
-Models load on first use (or /warmup) and stay resident for the life of the
-process. A single asyncio lock serializes loading and generation: there is one
-Metal GPU and MLX generation is not concurrency-safe. Downloading weights only
-uses the network and disk, so it happens outside that lock.
+Models load on first use (or /warmup) and are dropped again when nothing has
+been synthesized for a while. A single asyncio lock serializes loading and
+generation: there is one Metal GPU and MLX generation is not concurrency-safe.
+Downloading weights only uses the network and disk, so it happens outside that
+lock.
 """
 
 import asyncio
+import gc
 import logging
 import time
 from pathlib import Path
@@ -15,6 +17,7 @@ import numpy as np
 
 from . import alignment, weights
 from .registry import MODELS, voice_kwargs
+from .spoken import Spoken
 from .wavio import wav_bytes
 
 log = logging.getLogger("tts-server")
@@ -24,6 +27,8 @@ _preparing: dict[str, asyncio.Task] = {}  # model id -> its one download-and-loa
 _downloads: dict[str, weights.Progress] = {}
 _errors: dict[str, "ModelUnavailable"] = {}  # last failure, cleared by the next attempt
 _gen_lock = asyncio.Lock()
+_active = 0  # synth() calls in progress
+_last_used = 0.0  # when a model was last asked for, time.monotonic()
 _aligner = None  # the word-timing model, once loaded
 _aligner_task: asyncio.Task | None = None
 _aligner_retry_at = 0.0  # after a failure, leave it alone until then
@@ -124,6 +129,8 @@ async def _prepare(model_id: str):
 def warm(model_id: str) -> asyncio.Task | None:
     """Start preparing a model unless it is resident. Idempotent: concurrent
     callers share one task. Must be called on the event loop."""
+    global _last_used
+    _last_used = time.monotonic()
     if model_id in _models:
         return None
     task = _preparing.get(model_id)
@@ -171,19 +178,53 @@ def warm_aligner(may_download: bool) -> None:
     _aligner_task = asyncio.get_running_loop().create_task(_prepare_aligner())
 
 
+async def unload_when_idle(after_s: float) -> None:
+    """Runs for as long as the server does, freeing the models' memory whenever
+    none has been used for `after_s` seconds. The next request loads them again."""
+    global _aligner
+    while True:
+        await asyncio.sleep(min(30, after_s))
+        async with _gen_lock:
+            busy = _active or _preparing or (_aligner_task and not _aligner_task.done())
+            if busy or not (_models or _aligner) or time.monotonic() - _last_used < after_s:
+                continue
+            _models.clear()
+            _aligner = None
+            await asyncio.to_thread(_free_memory)
+            log.info("unloaded the models after %d idle minutes", after_s / 60)
+
+
+def _free_memory() -> None:
+    import mlx.core as mx
+
+    gc.collect()
+    mx.clear_cache()
+
+
 async def synth(
     model_id: str, text: str, voice: str, speed: float, want_words: bool = False
 ) -> tuple[bytes, int, float, list[tuple[int, int, int]]]:
     """Synthesize one chunk. Returns (wav_bytes, sample_rate, applied_speed,
     words), where words is empty unless wanted and available; see alignment.py.
     Raises ModelUnavailable if the model can't be downloaded or loaded."""
+    global _active, _last_used
+    _active += 1
+    try:
+        return await _synth(model_id, text, voice, speed, want_words)
+    finally:
+        _active -= 1
+        _last_used = time.monotonic()
+
+
+async def _synth(model_id: str, text: str, voice: str, speed: float, want_words: bool):
     spec = MODELS[model_id]
+    spoken = Spoken(text)
     model = await _ensure_loaded(model_id)
     if want_words:
         warm_aligner(may_download=True)
     async with _gen_lock:
         kwargs = {**spec.generate_kwargs, **voice_kwargs(spec, voice)}
-        kwargs["text"] = text
+        kwargs["text"] = spoken.text
         kwargs["voice"] = voice
         applied = 1.0
         if spec.supports_speed:
@@ -206,8 +247,9 @@ async def synth(
         if want_words and _aligner is not None:
             try:
                 words = await asyncio.to_thread(
-                    alignment.align, _aligner, audio, sample_rate, text
+                    alignment.align, _aligner, audio, sample_rate, spoken.text
                 )
+                words = spoken.original(words)
             except Exception:
                 log.exception("word timing failed (len=%d)", len(text))
         return wav_bytes(audio, sample_rate), sample_rate, applied, words

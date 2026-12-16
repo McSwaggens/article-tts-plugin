@@ -1,8 +1,11 @@
 """FastAPI app exposing the local TTS engine on 127.0.0.1:8765."""
 
+import asyncio
 import json
 import logging
 import os
+import re
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
@@ -12,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from . import engine
 from .registry import DEFAULT_MODEL, MODELS, get_spec, voice_ids
+from .spoken import Spoken
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("tts-server")
@@ -19,7 +23,21 @@ log = logging.getLogger("tts-server")
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("TTS_PORT", "8765"))
 
-app = FastAPI(title="tts-server")
+# Minutes without speech before the models are dropped from memory; 0 keeps them.
+IDLE_MINUTES = float(os.environ.get("TTS_IDLE_MINUTES", "15"))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = None
+    if IDLE_MINUTES > 0:
+        task = asyncio.create_task(engine.unload_when_idle(IDLE_MINUTES * 60))
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title="tts-server", lifespan=lifespan)
 # The server only binds loopback; permissive CORS just removes extension-origin friction.
 app.add_middleware(
     CORSMiddleware,
@@ -87,8 +105,8 @@ async def speak(body: SpeakBody):
     if spec is None:
         raise HTTPException(400, f"unknown model '{body.model}'")
     text = body.text.strip()
-    if not text:
-        raise HTTPException(400, "empty text")
+    if not re.search(r"\w", Spoken(text).text):
+        raise HTTPException(400, "nothing to read")
     if len(text) > 2000:
         raise HTTPException(400, "text too long (max 2000 chars per request)")
     voice = body.voice or spec.default_voice
