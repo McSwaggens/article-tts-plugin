@@ -127,7 +127,7 @@ More details:
 | `GET /health` | `{status, loaded, loading, cached, downloads, errors}`, see below |
 | `GET /voices` | models + voices + defaults |
 | `POST /warmup {"model","words"}` | load a model in the background; `words: true` also loads the word-timing model if it is downloaded |
-| `POST /speak {"text","model","voice","speed","words"}` | returns `audio/wav`; headers `X-Applied-Speed`, `X-Sample-Rate`, `X-Words`. With `words: true`, `X-Words` lists `[start, end, ms]` per word (UTF-16 offsets into the text, and when it starts), or `[]` if timings are not available yet. `503` if the model can't be downloaded or loaded, with `detail: {code, stage, message}` |
+| `POST /speak {"text","model","voice","speed","words","context"}` | returns `audio/wav`; `context` is more of the article, used to tell whether `nm` means nautical miles or nanometers; headers `X-Applied-Speed`, `X-Sample-Rate`, `X-Words`. With `words: true`, `X-Words` lists `[start, end, ms]` per word (UTF-16 offsets into the text, and when it starts), or `[]` if timings are not available yet. `503` if the model can't be downloaded or loaded, with `detail: {code, stage, message}` |
 
 `GET /health` fields, all keyed by or listing model ids:
 

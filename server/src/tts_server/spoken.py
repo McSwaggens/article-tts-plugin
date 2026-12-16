@@ -15,21 +15,43 @@ _RULES = re.compile(
     r"|(?<=\d)(?P<sep>[\s-]?)(?P<unit>nm|NM|ft|kts)(?![\w/]|-lb)"
     r"|\b(?P<name>" + "|".join(NAMES) + r")\b"
 )
+_NANO_THING = (
+    r"(?:chips?|process(?:es|ors?)?|nodes?|technology|transistors?|gates?|wafers?|films?|layers?"
+    r"|coatings?|(?:nano)?particles?|lasers?|light|wavelengths?)"
+)
 # A measurement in front of one of these is an adjective: "a 350 nautical mile radius".
-_ADJECTIVE = re.compile(r"\s+(?:combat|radius|range|process|nodes?|chips?|laser|light|wingspan|runway)\b")
-_NAUTICAL = re.compile(r"\b(?:range|radius|miles?|coast|offshore|ships?|aircraft|fl(?:y|ies|ew)|sail)", re.I)
-_NANO = re.compile(
-    r"\b(?:chips?|process|nodes?|transistor|semiconductor|silicon|lithograph|wavelength|laser|light"
-    r"|infrared|ultraviolet|optical)",
+_ADJECTIVE = re.compile(
+    r"\s+(?:combat|strike|radius|range|wingspan|runway|(?:[\w-]+ )?" + _NANO_THING + r")\b", re.I
+)
+
+# "nm" is nautical miles or nanometers. First the words around the number:
+_NANO_AFTER = re.compile(r"[\s-]+(?:(?:[\w-]+ )?" + _NANO_THING + r"|thick|thin|wide|in diameter)\b", re.I)
+_NAUTICAL_AFTER = re.compile(
+    r"[\s-]+(?:(?:combat |strike )?(?:radius|range)|away|off(?:shore)?|downrange|out to sea"
+    r"|(?:to the )?(?:north|south|east|west)\w*)\b",
+    re.I,
+)
+_NAUTICAL_BEFORE = re.compile(r"\b(?:range|radius|distance)\s(?:[\w-]+\s){0,5}$", re.I)
+_NANO_BEFORE = re.compile(r"\b(?:wavelengths?|lasers?|light|infrared|ultraviolet)\b[^.;]{0,40}$", re.I)
+# Then what the article is about:
+_NAUTICAL_TOPIC = re.compile(
+    r"\b(?:aircraft|airspace|missiles?|fighters?|bombers?|helicopters?|drones?|radars?|pilots?|jets?"
+    r"|nav(?:y|al)|warships?|ships?|vessels?|carriers?|submarines?|destroyers?|coast|maritime|sail\w*)\b",
+    re.I,
+)
+_NANO_TOPIC = re.compile(
+    r"\b(?:chip(?:s|makers?)?|semiconductors?|transistors?|wafers?|lithograph\w*|foundr(?:y|ies)"
+    r"|silicon|processors?|[CG]PUs?|TSMC|wavelengths?|photon\w*|nano\w+|microscop\w+|molecul\w+)\b",
     re.I,
 )
 
 
 class Spoken:
-    """`text` is what to say. original() turns word timings for it into timings
+    """`text` is what to say; `context` is more of the article, which helps to
+    tell what an ambiguous unit means. original() turns word timings for it into timings
     for the text it was made from."""
 
-    def __init__(self, original: str):
+    def __init__(self, original: str, context: str = ""):
         self._original = original
         self._origin: list[tuple[int, int]] = []  # per character of text: span in original
         pieces = []
@@ -37,7 +59,7 @@ class Spoken:
         for m in _RULES.finditer(original):
             pieces.append(original[pos : m.start()])
             self._origin += [(i, i + 1) for i in range(pos, m.start())]
-            new = _replacement(m)
+            new = _replacement(m, context)
             pieces.append(new)
             # The separator is replaced too, but shouldn't be highlighted.
             start = m.start("unit") if m["unit"] else m.start()
@@ -67,7 +89,7 @@ def _utf16_index(s: str) -> list[int]:
     return [i for i, c in enumerate(s) for _ in range(2 if ord(c) > 0xFFFF else 1)]
 
 
-def _replacement(m: re.Match) -> str:
+def _replacement(m: re.Match, context: str) -> str:
     if m["name"]:
         return NAMES[m["name"]]
     if not m["unit"]:
@@ -79,7 +101,7 @@ def _replacement(m: re.Match) -> str:
         name = "foot" if one else "feet"
     elif unit == "kts":
         name = "knot" if one else "knots"
-    elif _is_nautical(m.string, number):
+    elif _is_nautical(m, number, context):
         name = "nautical mile" if one else "nautical miles"
     else:
         name = "nanometer" if one else "nanometers"
@@ -88,12 +110,20 @@ def _replacement(m: re.Match) -> str:
     return " " + name
 
 
-def _is_nautical(text: str, number: str) -> bool:
-    if _NAUTICAL.search(text):
-        return True
-    if _NANO.search(text):
+def _is_nautical(m: re.Match, number: str, context: str) -> bool:
+    after = m.string[m.end() :]
+    before = re.sub(r"[\d,.]*$", "", m.string[: m.start()])
+    if _NANO_AFTER.match(after):
         return False
+    if _NAUTICAL_AFTER.match(after) or _NAUTICAL_BEFORE.search(before):
+        return True
+    if _NANO_BEFORE.search(before):
+        return False
+    for text in (context, m.string):
+        lean = len(_NAUTICAL_TOPIC.findall(text)) - len(_NANO_TOPIC.findall(text))
+        if lean:
+            return lean > 0
     try:
-        return float(number) >= 20  # "3nm" on its own is more likely a chip
+        return float(number) >= 20  # a small number on its own is more likely a chip
     except ValueError:
         return True

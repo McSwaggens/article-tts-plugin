@@ -59,6 +59,7 @@ class SpeakBody(BaseModel):
     voice: str = ""
     speed: float = Field(default=1.0, ge=0.5, le=3.0)
     words: bool = False  # return word timings in X-Words when available
+    context: str = ""  # more of the article, to tell what ambiguous units mean
 
 
 @app.get("/health")
@@ -115,7 +116,7 @@ async def speak(body: SpeakBody):
 
     try:
         wav, sample_rate, applied, words = await engine.synth(
-            spec.id, text, voice, body.speed, body.words
+            spec.id, text, voice, body.speed, body.words, body.context[:20000]
         )
     except engine.ModelUnavailable as e:
         raise HTTPException(503, {"code": "MODEL_UNAVAILABLE", "stage": e.stage, "message": str(e)})

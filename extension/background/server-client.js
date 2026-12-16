@@ -48,13 +48,13 @@ const ServerClient = {
      empty if the server has no timings (yet). Throws Error with .code:
      "SERVER_LOST" (network), "MODEL_UNAVAILABLE" (weights couldn't be downloaded
      or loaded; .message says why) or "SYNTH_FAILED" (other HTTP error). */
-  async speak({ text, model, voice, speed }) {
+  async speak({ text, context, model, voice, speed }) {
     let res;
     try {
       res = await fetch((await this.baseUrl()) + "/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, model, voice, speed, words: true }),
+        body: JSON.stringify({ text, context, model, voice, speed, words: true }),
       });
     } catch (e) {
       const err = new Error("TTS server unreachable");

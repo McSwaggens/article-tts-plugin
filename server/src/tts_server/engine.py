@@ -202,7 +202,7 @@ def _free_memory() -> None:
 
 
 async def synth(
-    model_id: str, text: str, voice: str, speed: float, want_words: bool = False
+    model_id: str, text: str, voice: str, speed: float, want_words: bool = False, context: str = ""
 ) -> tuple[bytes, int, float, list[tuple[int, int, int]]]:
     """Synthesize one chunk. Returns (wav_bytes, sample_rate, applied_speed,
     words), where words is empty unless wanted and available; see alignment.py.
@@ -210,15 +210,14 @@ async def synth(
     global _active, _last_used
     _active += 1
     try:
-        return await _synth(model_id, text, voice, speed, want_words)
+        return await _synth(model_id, Spoken(text, context), voice, speed, want_words)
     finally:
         _active -= 1
         _last_used = time.monotonic()
 
 
-async def _synth(model_id: str, text: str, voice: str, speed: float, want_words: bool):
+async def _synth(model_id: str, spoken: Spoken, voice: str, speed: float, want_words: bool):
     spec = MODELS[model_id]
-    spoken = Spoken(text)
     model = await _ensure_loaded(model_id)
     if want_words:
         warm_aligner(may_download=True)
@@ -251,5 +250,5 @@ async def _synth(model_id: str, text: str, voice: str, speed: float, want_words:
                 )
                 words = spoken.original(words)
             except Exception:
-                log.exception("word timing failed (len=%d)", len(text))
+                log.exception("word timing failed (len=%d)", len(spoken.text))
         return wav_bytes(audio, sample_rate), sample_rate, applied, words

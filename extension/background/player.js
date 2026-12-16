@@ -17,7 +17,7 @@ const Player = (() => {
 
   let ctx = null;
   let currentSource = null;
-  let session = null; // { id, tabId, title, chunks, pos, totalSentences, opening }
+  let session = null; // { id, tabId, title, chunks, pos, totalSentences, opening, context }
   // opening: { pos, chunk } | null, a shortened chunk to play at `pos` because
   // reading starts in the middle of it
   let sessionSeq = 0;
@@ -45,11 +45,18 @@ const Player = (() => {
     return (h >>> 0).toString(36) + "_" + s.length;
   }
 
+  // Units the server can only tell apart by what the article is about.
+  const AMBIGUOUS = /\d[\s-]?nm\b/i;
+
+  function contextFor(c) {
+    return session && AMBIGUOUS.test(c.text) ? session.context : "";
+  }
+
   function chunkKey(c) {
     // Speed is deliberately NOT part of the key: atSpeed() makes up the
     // difference at play time, so a buffer rendered at another speed stays
     // usable and a speed nudge doesn't trash the cache.
-    return `${settings.model}|${settings.voice}|${hash(c.text)}`;
+    return `${settings.model}|${settings.voice}|${hash(c.text)}|${hash(contextFor(c))}`;
   }
 
   function setStatus(next, error = null) {
@@ -71,6 +78,7 @@ const Player = (() => {
   }
 
   async function getAudio(c) {
+    const context = contextFor(c);
     const key = chunkKey(c);
     const hit = cache.get(key);
     if (hit) {
@@ -82,6 +90,7 @@ const Player = (() => {
     const p = (async () => {
       const { arrayBuffer, appliedSpeed, words } = await ServerClient.speak({
         text: c.text,
+        context,
         model: settings.model,
         voice: settings.voice,
         speed: settings.speed,
@@ -332,7 +341,8 @@ const Player = (() => {
     async start({ tabId, title, chunks, modelLoaded, startIndex = 0, opening = null }) {
       stopSession();
       const totalSentences = chunks.length ? chunks[chunks.length - 1].i + 1 : 0;
-      session = { id: ++sessionSeq, tabId, title, chunks, pos: 0, totalSentences, opening };
+      const context = [title, ...chunks.map(x => x.text)].join(" ").slice(0, 20000);
+      session = { id: ++sessionSeq, tabId, title, chunks, pos: 0, totalSentences, opening, context };
       userPaused = false;
       if (!modelLoaded) {
         setStatus("loading_model");
